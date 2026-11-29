@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { canvasTex, rng } from './textures.js';
 import { buildProp, buildFlag, mat } from './models.js';
 import { glbVehicle, GLB, splitGLB } from './glb.js';
-import { windMat } from './trees.js';
+import { windMat, glbNature } from './trees.js';
 
 const std = (color, rough = 0.85, metal = 0.05, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
 const AR_FONT = 'Tahoma, "Segoe UI", "Noto Kufi Arabic", "Noto Sans Arabic", Arial, sans-serif';
@@ -478,7 +478,8 @@ function carBody(color, stripe) {
 const TAXI_GLB = { s: 4.4, rotY: Math.PI / 2, wheels: [] }, KIA_GLB = { s: 4.8, rotY: Math.PI / 2, wheels: [] };
 function glbProp(key, cfg, r) { // سيارات واقفة بالشارع — نص منها محروقة
   const g = new THREE.Group(); const burnt = r && r() < 0.5;
-  const v = glbVehicle(key, cfg, g, null, { burnt }); if (!v) return null;
+  // سيارات الديكور الواقفة تستخدم نسخة خفيفة (16 ألف مثلث بدل 60 ألف) — نفس الشكل وأخف بهواي
+  const v = glbVehicle(GLB[key + '_lod'] ? key + '_lod' : key, cfg, g, null, { burnt }); if (!v) return null;
   if (burnt) g.rotation.z = (r() - 0.5) * 0.06;
   return g;
 }
@@ -505,10 +506,27 @@ export function kiaBus(r) { // كيا
 
 export function orangeTree(r) {
   const g = new THREE.Group();
-  const t = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.22, 1.6, 6), mat('trunk', () => std('#4e3a26', 0.95, 0))); t.position.y = 0.8; g.add(t);
+  const t = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.22, 1.7, 7), mat('trunk', () => std('#4e3a26', 0.95, 0))); t.position.y = 0.85; t.castShadow = t.receiveShadow = true; t.userData.keep = true; g.add(t);
+  const om = mat('orangefruit', () => std('#ff8f1a', 0.45, 0));
+  const og = new THREE.SphereGeometry(0.12, 8, 6);
+  // التاج: أغصان وورق حقيقي من مجسم الشجيرة (يتمايل مع الهوا) بدل كرة مضلعة
+  const canopy = glbNature('bush', r, { id: 'countryside', bush: '#3d6a28' });
+  if (canopy) {
+    const k = 2.2 + r() * 0.6; canopy.scale.setScalar(k); canopy.position.y = 1.05; g.add(canopy);
+    // كل البرتقالات بمجسم واحد (نداء رسم واحد بدل 16)
+    const fp = og.attributes.position, fn = og.attributes.normal, fi = og.index.array, N = 14;
+    const P = new Float32Array(N * fp.count * 3), Nn = new Float32Array(N * fp.count * 3), I = new Uint16Array(N * fi.length);
+    for (let i = 0; i < N; i++) {
+      const a = r() * 6.28, b = r() * 1.2 - 0.1, R = 0.52 * k, ox = Math.cos(a) * Math.cos(b) * R, oy = 1.25 + 0.42 * k + Math.sin(b) * 0.36 * k, oz = Math.sin(a) * Math.cos(b) * R;
+      for (let v = 0; v < fp.count; v++) { const q = (i * fp.count + v) * 3; P[q] = fp.getX(v) + ox; P[q + 1] = fp.getY(v) + oy; P[q + 2] = fp.getZ(v) + oz; Nn[q] = fn.getX(v); Nn[q + 1] = fn.getY(v); Nn[q + 2] = fn.getZ(v); }
+      for (let t = 0; t < fi.length; t++) I[i * fi.length + t] = fi[t] + i * fp.count;
+    }
+    const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.BufferAttribute(P, 3)); fg.setAttribute('normal', new THREE.BufferAttribute(Nn, 3)); fg.setIndex(new THREE.BufferAttribute(I, 1));
+    const fruits = new THREE.Mesh(fg, om); fruits.castShadow = true; fruits.userData.keep = true; g.add(fruits);
+    g.userData.noBake = true;
+    return g;
+  }
   const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(1.5 + r() * 0.5, 1), mat('orangeleaf', () => std('#2f5a22', 0.85, 0, { flatShading: true }))); crown.position.y = 2.4; crown.scale.y = 0.85; g.add(crown);
-  const om = mat('orangefruit', () => std('#ff8f1a', 0.5, 0));
-  const og = new THREE.SphereGeometry(0.13, 8, 6);
   for (let i = 0; i < 14; i++) { const o = new THREE.Mesh(og, om); const a = r() * 6.28, b = r() * 1.4 - 0.2; o.position.set(Math.cos(a) * Math.cos(b) * 1.55, 2.4 + Math.sin(b) * 1.3, Math.sin(a) * Math.cos(b) * 1.55); g.add(o); }
   return shadow(g);
 }

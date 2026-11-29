@@ -8,9 +8,10 @@ import * as THREE from 'three';
 import { World, levelEnv, BIOMES, TIMES } from './world.js';
 import { buildTruck, buildAPC, buildCrate, buildFlag, buildProp, SOLDIER_TYPES, mat } from './models.js';
 import { buildSoldierHD as buildSoldier, buildTankHD as buildTank, buildHeliHD, buildSUV, buildBoatHD, TANK_FAMILIES } from './models_hd.js';
-import { loadAllGLB } from './glb.js';
+import { loadAllGLB, loadGLB } from './glb.js';
 import { TOUCH, NATIVE, PLATFORM, LITE, VERSION, openExt, checkWebGL, initTouch, initNative, exitApp, checkUpdate } from './mobile.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { skyEnvironment, setAnisotropy } from './look.js';
+import { updateRigs, rigTelemetry } from './rigsoldier.js';
 import { FX } from './fx.js';
 import { Sfx } from './audio.js';
 import { rng, markerTex, iraqFlagTexture, drawIraqFlagCanvas } from './textures.js';
@@ -30,9 +31,15 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
-{ const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.5; }
+setAnisotropy(Math.min(renderer.capabilities.getMaxAnisotropy(), 4), TOUCH ? 1 : 2); // حدّة النسيج بالزوايا المايلة
 const camera = new THREE.PerspectiveCamera(36, 16 / 9, 0.5, 2000);
 const world = new World(scene);
+// كل ما تنبني مرحلة: انعكاس السما المطابق لوقتها (IBL) + مستوى تفاصيل الأرض حسب الجهاز
+world.onBuild = (time, biome) => {
+  skyEnvironment(renderer, scene, time, biome.ground[0]);
+  scene.environmentIntensity = time.envI ?? 0.85;
+  world.detail = TOUCH && S.quality !== 'high' ? 'lite' : 'full';
+};
 const fx = new FX(scene);
 const sfx = new Sfx();
 
@@ -188,10 +195,37 @@ function enemyAABB(e) {
   return [e.x - e.w / 2, e.y, e.x + e.w / 2, e.y + e.h];
 }
 
+// ============================================================ FEEL (إحساس الضربات — ثلاث مستويات متناسبة)
+// trauma: قوة اهتزاز الكاميرا · stop: توقف الضربة للمصاب فقط (ثواني) · sparks: شرار · lean: ميلان المصاب
+const FEEL = {
+  small: { trauma: 0.14, stop: 0, sparks: 3, lean: 0.35 },
+  medium: { trauma: 0.38, stop: 0.06, sparks: 9, lean: 0.7 },
+  heavy: { trauma: 0.72, stop: 0.1, sparks: 18, lean: 1 },
+  shakeScale: window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0.3 : 1, stopScale: 1,
+};
+function feedback(tier, x, y, { victim = null, dir = 0, metal = false } = {}) {
+  const f = FEEL[tier];
+  const near = clamp(1.15 - Math.abs(x - P.x) / 75, 0.2, 1);
+  G.shake = Math.max(G.shake, f.trauma * near * FEEL.shakeScale);
+  if (victim) {
+    if (f.stop) victim.stopT = Math.max(victim.stopT || 0, f.stop * FEEL.stopScale);
+    victim.stagger = Math.max(victim.stagger || 0, f.lean); victim.hitDir = dir || victim.hitDir || 1;
+  }
+  for (let i = 0; i < f.sparks; i++) { // شرار دائري للمعدن، غبرة للجنود
+    const a = Math.random() * Math.PI * 2, v = (metal ? 6.5 : 4) * (0.4 + Math.random());
+    if (metal) fx.spawn({ tex: 'flash', x, y, z: 0.4, vx: Math.cos(a) * v + dir * 4, vy: Math.sin(a) * v + 3, g: 18, life: 0.12 + Math.random() * 0.18, size0: 0.2, size1: 0.04, alpha: 1, color: '#ffd9a0' });
+    else if (i % 3 === 0) fx.spawn({ tex: 'smoke', additive: false, x, y, z: 0.3, vx: Math.cos(a) * v * 0.5 + dir * 2, vy: Math.abs(Math.sin(a)) * v * 0.5, life: 0.5, size0: 0.3, size1: 1.1, alpha: 0.45, color: world.biome.track, drag: 2 });
+  }
+}
+
 function damageEnemy(e, dmg, kx = 0, explosive = false) {
   if (e.dead) return;
   e.hp -= dmg;
   e.flash = 0.12;
+  const veh = e.kind !== 'soldier';
+  const tier = veh ? (dmg >= 45 ? 'medium' : 'small') : explosive ? 'medium' : 'small';
+  feedback(tier, e.x, e.y + (e.h || 2) * 0.55, { victim: e, dir: kx, metal: veh });
+  if (e.m.act && e.hp > 0) e.m.act('hit');
   if (e.hp <= 0) killEnemy(e, kx, explosive);
 }
 
@@ -202,6 +236,7 @@ function killEnemy(e, kx, explosive) {
   addXP(xp);
   floater(e.x, e.y + (e.h || 2) + 0.5, '+' + xp + ' XP', '#ffd76a');
   if (e.kind === 'soldier') {
+    if (e.m.act) e.m.act('death');
     e.vx = (kx || (Math.random() - 0.5)) * (explosive ? 9 : 3) + (Math.random() - 0.5) * 2;
     e.vy = explosive ? 7 + Math.random() * 5 : 2;
     e.spin = (Math.random() - 0.5) * (explosive ? 14 : 4);
@@ -211,7 +246,7 @@ function killEnemy(e, kx, explosive) {
     G.vehicleKills++;
     fx.explosion(e.x, e.kind === 'heli' ? e.y : e.y + 1.2, 2.2, { debris: 10, dust: world.biome.track });
     sfx.explosion(2.2, (e.x - P.x) / 30);
-    G.shake = Math.max(G.shake, 0.9);
+    feedback('heavy', e.x, e.y + 1.4, { dir: kx, metal: true });
     burnModel(e.m.root);
     e.smokeT = 0; e.burnT = 22;
     if (e.m.tank) { // turret toss
@@ -344,7 +379,7 @@ function explode(x, y, radius, dmg, owner, opts = {}) {
   if (nearGround && radius > 2) fx.scorch(x, gy, radius * 1.1, slopeAt(x));
   const dist = Math.abs(x - P.x);
   sfx.explosion(size, (x - P.x) / 30, clamp(1.2 - dist / 70, 0.15, 1));
-  G.shake = Math.max(G.shake, clamp(size * 0.6 - dist * 0.012, 0, 1.2));
+  G.shake = Math.max(G.shake, clamp(size * 0.42 - dist * 0.01, 0, 0.85) * FEEL.shakeScale);
   if (owner === 'player') {
     for (const e of G.enemies) {
       if (e.dead) continue;
@@ -442,6 +477,7 @@ function damagePlayer(d) {
   P.hp -= d * (1 - st.armor);
   P.hitT = 0;
   hud.hitFlash = 0.25;
+  feedback(d >= 30 ? 'medium' : 'small', P.x, P.y + 2.2, { metal: P.vehicle !== 'soldier' });
   if (P.hp <= 0 && G.special) { P.hp = 1; return; }
   if (P.hp <= 0) {
     P.hp = 0; P.disabled = 4;
@@ -877,18 +913,29 @@ function updateEnemies(dt) {
     const e = G.enemies[i];
     if (e.dead) { updateDead(e, dt); if (e.remove) { scene.remove(e.m.root); G.enemies.splice(i, 1); } continue; }
     if (G.ceasefire) { if (e.kind === 'soldier') { e.m.legL.rotation.z = 0; e.m.legR.rotation.z = 0; e.m.pose(); } else if (e.kind === 'heli') e.m.rotor.rotation.y += dt * 30; }
+    else if (e.stopT > 0) { // توقف الضربة: المصاب بس يتجمد لحظة ويرتج، والباقي يكمل حركته
+      e.stopT -= dt; e.m.root.position.x = e.x + (Math.random() - 0.5) * 0.07;
+    }
     else if (e.kind === 'soldier') updateSoldier(e, dt);
     else if (e.kind === 'heli') updateHeli(e, dt);
     else if (e.kind === 'gunboat' || e.kind === 'ship') updateBoatEnemy(e, dt);
     else updateVehicle(e, dt);
-    // hit flash
+    // hit flash + رد فعل المصاب (ميلان يرجع بنعومة)
     if (e.flash > 0) e.flash -= dt;
+    if (e.stagger > 0) {
+      e.stagger = Math.max(0, e.stagger - dt * 4.5);
+      const k = e.stagger * e.stagger * (3 - 2 * e.stagger);
+      if (e.kind === 'soldier') { e.m.root.rotation.z = -e.hitDir * k * 0.3; if (!(e.stopT > 0)) e.x += e.hitDir * k * dt * 1.6; }
+      else if (e.kind !== 'heli') e.m.root.rotation.z += -e.hitDir * k * 0.04;
+      else e.m.root.rotation.z += -e.hitDir * k * 0.12;
+    }
     // despawn if far behind
     if (!e.convoy && (e.x < P.x - 90 || e.x > P.x + 160)) { scene.remove(e.m.root); G.enemies.splice(i, 1); }
   }
 }
 
 function enemyShoot(e, kind, from, dmgBase) {
+  if (e.m.act) e.m.act('shoot');
   const tx = P.x + (Math.random() - 0.5) * 3, ty = P.y + 1.4 + Math.random() * 1.2;
   const dx = tx - from.x, dy = ty - from.y;
   const dmg = dmgBase * (1 + 0.04 * (S.level - 1));
@@ -937,10 +984,12 @@ function updateSoldier(e, dt) {
   e.y = ground(e.x);
   // crushed by tank
   if (P.vehicle === 'tank' && dist < 3.4 && Math.abs(P.vx) > 1.5 && P.disabled <= 0) { damageEnemy(e, 9999, Math.sign(P.vx), true); G.shake = Math.max(G.shake, 0.15); return; }
-  e.walkT += dt * (moving ? 9 : 0);
-  const sw = moving ? Math.sin(e.walkT) * 0.65 : 0;
+  // مزج مستمر بين الوقوف والمشي (بدون قفزة مفاصل بإطار واحد)
+  e.walk01 = lerp(e.walk01 || 0, moving ? 1 : 0, 1 - Math.exp(-10 * dt));
+  e.walkT += dt * 9 * Math.max(e.walk01, moving ? 0.35 : 0);
+  const sw = Math.sin(e.walkT) * 0.65 * e.walk01;
   e.m.legL.rotation.z = sw; e.m.legR.rotation.z = -sw; e.m.pose();
-  e.m.root.position.set(e.x, e.y + (moving ? Math.abs(Math.cos(e.walkT)) * 0.06 : 0), e.z);
+  e.m.root.position.set(e.x, e.y + Math.abs(Math.cos(e.walkT)) * 0.06 * e.walk01, e.z);
   e.m.body.rotation.y = e.facing > 0 ? 0 : Math.PI;
   // shooting
   e.cd -= dt;
@@ -1087,8 +1136,8 @@ function updateDead(e, dt) {
       e.vy -= 20 * dt; e.x += e.vx * dt;
       const gy = ground(e.x);
       let y = e.m.root.position.y + e.vy * dt;
-      e.m.body.rotation.z += e.spin * dt;
-      if (y <= gy && e.vy < 0) { y = gy; e.landed = true; e.m.body.rotation.z = (Math.sign(e.spin) || 1) * Math.PI / 2; e.m.body.position.y = 0.2; fx.dustPuff(e.x, gy, world.biome.track, 0.7); }
+      if (!e.m.rigged) e.m.body.rotation.z += e.spin * dt; // الجندي بعظام يطيح بحركة السقوط مالته
+      if (y <= gy && e.vy < 0) { y = gy; e.landed = true; if (!e.m.rigged) { e.m.body.rotation.z = (Math.sign(e.spin) || 1) * Math.PI / 2; e.m.body.position.y = 0.2; } fx.dustPuff(e.x, gy, world.biome.track, 0.7); }
       e.m.root.position.set(e.x, y, e.z);
     } else if (e.deadT > 4) {
       e.m.root.position.y -= dt * 0.6;
@@ -1585,6 +1634,7 @@ function frame() {
   } else {
     sfx.engine(0, false);
   }
+  if (G.state !== 'paused') updateRigs(dt, G.camX, scene);
   if (G.beams) for (let i = G.beams.length - 1; i >= 0; i--) { const b = G.beams[i]; b.life -= dt; b.mesh.material.opacity = b.life / 0.35; b.mesh.scale.y = b.mesh.scale.z = b.life / 0.35 + 0.2; if (b.life <= 0) { scene.remove(b.mesh); G.beams.splice(i, 1); } }
   if (G.state !== 'paused') {
     fx.update(dt, ground);
@@ -1619,4 +1669,4 @@ setTimeout(() => document.body.classList.add('ready'), 100);
 
 // debug hooks for automated tests
 window.__w = world; window.__tank = tank;
-window.__game = { renderer, THREE, scene, camera, world, models: { buildSoldier, buildTank, buildHeliHD, buildSUV, buildBoatHD, buildTruck, buildAPC, buildProp }, startSpecial, G, P, get S() { return S; }, startGame, buildLevel, WEAPONS, spawnVehicle, spawnSoldier, spawnFriend, winch, muzzleInfo, spawnCrate, collectCrate, resolveSecret, vehicleFor, addXP, keys, stepPlay, fx, ground, nextLevel };
+window.__game = { renderer, THREE, scene, camera, world, loadGLB, rigTelemetry, FEEL, models: { buildSoldier, buildTank, buildHeliHD, buildSUV, buildBoatHD, buildTruck, buildAPC, buildProp }, startSpecial, G, P, get S() { return S; }, startGame, buildLevel, WEAPONS, spawnVehicle, spawnSoldier, spawnFriend, winch, muzzleInfo, spawnCrate, collectCrate, resolveSecret, vehicleFor, addXP, keys, stepPlay, fx, ground, nextLevel };

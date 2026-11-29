@@ -5,6 +5,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { canvasTex, rng, treadTexture, wheelTexture, iraqFlagTexture } from './textures.js';
 import { mat, SOLDIER_TYPES, UNIFORMS } from './models.js';
 import { GLB, splitGLB, onGLB, glbPending, glbVehicle } from './glb.js';
+import { isRigged, buildRiggedSoldier } from './rigsoldier.js';
 
 const std = (color, rough = 0.75, metal = 0.25, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
 const gcache = new Map();
@@ -192,7 +193,25 @@ function buildWeaponProc(kind, m) {
 
 const soldierProto = new Map();
 onGLB((k) => { if (/^(sold|en_)/.test(k)) soldierProto.clear(); }); // أول ما توصل مجسمات الجنود نعيد بناء النماذج
+const soldierKey = (typeKey, friendly, opts) => friendly ? 'sold' + Math.max(0, Math.min(4, opts.tier ?? 1)) : 'en_' + ({ sniper: 'sniper', officer: 'officer', heavy: 'heavy' }[typeKey] || 'fighter');
+// مجسم جندي بعظام (rigged)؟ يروح لنظام الحركات الحقيقية بدل القطع المفصلية
+function riggedSoldier(typeKey, friendly, opts) {
+  const sk = soldierKey(typeKey, friendly, opts);
+  if (!GLB[sk] || !isRigged(GLB[sk])) return null;
+  const T = SOLDIER_TYPES[typeKey] || SOLDIER_TYPES.rifleman;
+  const tier = friendly ? Math.max(0, Math.min(4, opts.tier ?? 1)) : 0;
+  const w = buildWeapon(T.weapon, { friendly, tier });
+  w.g.name = 'weapon'; w.muzzle.name = 'muzzle';
+  // إذا المجسم بدون حركات ناخذها من أي جندي ثاني بيه حركات (نفس الهيكل أو بإعادة توجيه)
+  let src = null;
+  if (!(GLB[sk].userData.animations || []).length) for (const k in GLB) if (/^(sold|en_|anim)/.test(k) && isRigged(GLB[k]) && (GLB[k].userData.animations || []).length) { src = GLB[k]; break; }
+  const m = buildRiggedSoldier(sk, GLB[sk], { weapon: w.g, muzzle: w.muzzle, weaponKind: T.weapon, type: typeKey, clipSource: src });
+  if (friendly && tier >= 3 && opts.drone !== false) { const dr = buildDrone(0.35); dr.position.set(-0.3, 2.6, 0.4); m.root.add(dr); m.root.userData.drone = dr; }
+  return m;
+}
 export function buildSoldierHD(typeKey, uniformKey = 'desert', seed = 1, friendly = false, opts = {}) {
+  const rigged = riggedSoldier(typeKey, friendly, opts);
+  if (rigged) return rigged;
   const key = [typeKey, uniformKey, friendly ? 1 : 0, opts.tier ?? 1, seed % 4, opts.drone === false ? 0 : 1, opts.armor ? 1 : 0].join('|');
   if (!soldierProto.has(key)) soldierProto.set(key, buildSoldierRaw(typeKey, uniformKey, seed % 4 + 1, friendly, opts));
   const proto = soldierProto.get(key);
@@ -273,7 +292,7 @@ function buildSoldierGLB(P, S, typeKey, friendly, tier, poses, opts) {
   return { root, body };
 }
 function buildSoldierRaw(typeKey, uniformKey, seed, friendly, opts) {
-  const sk = friendly ? 'sold' + Math.max(0, Math.min(4, opts.tier ?? 1)) : 'en_' + ({ sniper: 'sniper', officer: 'officer', heavy: 'heavy' }[typeKey] || 'fighter');
+  const sk = soldierKey(typeKey, friendly, opts);
   if (sk && GLB[sk]) return buildSoldierRawGLB(typeKey, uniformKey, seed, friendly, opts, sk);
   return buildSoldierRawProc(typeKey, uniformKey, seed, friendly, opts);
 }

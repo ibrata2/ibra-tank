@@ -25,7 +25,7 @@ if (mobile) {
   const hd = path.join(root, 'src', 'assets'), lite = path.join(root, 'src', 'assets-m');
   let total = 0, n = 0;
   for (const f of fs.readdirSync(hd)) {
-    if (!f.endsWith('.glb') || /_far\.glb$/.test(f)) continue;
+    if (!f.endsWith('.glb') || /_(far|lod)\.glb$/.test(f)) continue;
     const far = path.join(hd, f.replace(/\.glb$/, '_far.glb'));
     const src = fs.existsSync(path.join(lite, f)) ? path.join(lite, f) : fs.existsSync(far) ? far : path.join(hd, f);
     fs.copyFileSync(src, path.join(out, 'assets', f)); total += fs.statSync(src).size; n++;

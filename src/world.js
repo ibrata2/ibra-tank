@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { skyTexture, skylineTexture, groundTex, rng } from './textures.js';
+import { skyTexture, skylineTexture, rng } from './textures.js';
 import { bake } from './models_hd.js';
+import { groundMaps, GROUND_KIND, waterNormal } from './look.js';
 import { regionForLevel, buildIraqProp, iraqHouse, landmark, cableSpan, streetSign, billboard, checkpoint, tWalls, taxi, kiaBus, reeds, mudhif, boat, pumpjack, flareStack, oilTank, iraqFlagPole, SHOPS, SLOGANS, streetNames, roadSignLines, pick as pickOne } from './iraq.js';
 
 export const BIOMES = {
@@ -71,11 +72,11 @@ export const BIOMES = {
 };
 
 export const TIMES = {
-  dawn: { name: 'فجر', skyTop: '#33416e', skyMid: '#d98c6a', skyBottom: '#f6d3a2', sun: { x: 0.2, y: 0.62, color: '#ffb070', size: 22 }, sunPos: [-60, 25, 40], sunColor: '#ffbf8a', sunI: 2.0, hemiSky: '#9aa6d0', hemiGround: '#7a5a42', hemiI: 0.75, fog: '#e6b996', fogNear: 70, fogFar: 380, exposure: 1.0, clouds: 'rgba(255,200,170,0.45)' },
-  day: { name: 'نهار', skyTop: '#2f72c4', skyMid: '#7fb4e6', skyBottom: '#d7e7f3', sun: { x: 0.3, y: 0.18, color: '#fff3c8', size: 20 }, sunPos: [-30, 60, 40], sunColor: '#fff2dc', sunI: 3.0, hemiSky: '#bcd6f0', hemiGround: '#8a7a5a', hemiI: 1.0, fog: '#cfdeea', fogNear: 90, fogFar: 450, exposure: 1.0, clouds: 'rgba(255,255,255,0.7)' },
-  noon: { name: 'ظهر', skyTop: '#4d8fd8', skyMid: '#a9cbe8', skyBottom: '#f1e8d2', sun: { x: 0.5, y: 0.06, color: '#ffffff', size: 24 }, sunPos: [-8, 80, 25], sunColor: '#fffaf0', sunI: 3.6, hemiSky: '#d6e6f6', hemiGround: '#a08a62', hemiI: 1.15, fog: '#ecdfc2', fogNear: 70, fogFar: 380, exposure: 1.05, clouds: 'rgba(255,255,255,0.45)' },
-  sunset: { name: 'غروب', skyTop: '#241f45', skyMid: '#c4523b', skyBottom: '#f3a65a', sun: { x: 0.75, y: 0.66, color: '#ff8a40', size: 30 }, sunPos: [60, 18, 30], sunColor: '#ff9a5a', sunI: 2.2, hemiSky: '#8a6aa0', hemiGround: '#6a3a2a', hemiI: 0.7, fog: '#d0805a', fogNear: 60, fogFar: 340, exposure: 1.0, clouds: 'rgba(255,150,100,0.5)' },
-  night: { name: 'ليل', skyTop: '#02040c', skyMid: '#0b1736', skyBottom: '#22335a', stars: true, moon: true, sunPos: [30, 55, 45], sunColor: '#9fb4ff', sunI: 1.5, hemiSky: '#6a7cb8', hemiGround: '#2a2a34', hemiI: 0.9, fog: '#101a30', fogNear: 60, fogFar: 300, exposure: 1.35, night: true },
+  dawn: { name: 'فجر', skyTop: '#33416e', skyMid: '#d98c6a', skyBottom: '#f6d3a2', sun: { x: 0.2, y: 0.62, color: '#ffb070', size: 22 }, sunPos: [-60, 25, 40], sunColor: '#ffbf8a', sunI: 2.4, hemiSky: '#b4b8d8', hemiGround: '#8a6e58', hemiI: 0.98, fog: '#e2c0a4', fogNear: 42, fogFar: 300, exposure: 1.06, clouds: 'rgba(255,200,170,0.45)', envI: 0.8},
+  day: { name: 'نهار', skyTop: '#2f72c4', skyMid: '#7fb4e6', skyBottom: '#d7e7f3', sun: { x: 0.3, y: 0.18, color: '#fff3c8', size: 20 }, sunPos: [-30, 60, 40], sunColor: '#fff2dc', sunI: 3.2, hemiSky: '#bcd6f0', hemiGround: '#8a7a5a', hemiI: 0.56, fog: '#cfdeea', fogNear: 58, fogFar: 390, exposure: 1.0, clouds: 'rgba(255,255,255,0.7)', envI: 0.66},
+  noon: { name: 'ظهر', skyTop: '#4d8fd8', skyMid: '#a9cbe8', skyBottom: '#f1e8d2', sun: { x: 0.5, y: 0.06, color: '#ffffff', size: 24 }, sunPos: [-8, 80, 25], sunColor: '#fffaf0', sunI: 3.6, hemiSky: '#d6e6f6', hemiGround: '#a08a62', hemiI: 0.6, fog: '#ecdfc2', fogNear: 52, fogFar: 350, exposure: 1.02, clouds: 'rgba(255,255,255,0.45)', envI: 0.7},
+  sunset: { name: 'غروب', skyTop: '#241f45', skyMid: '#c4523b', skyBottom: '#f3a65a', sun: { x: 0.75, y: 0.66, color: '#ff8a40', size: 30 }, sunPos: [60, 18, 30], sunColor: '#ffc9a0', sunI: 2.7, hemiSky: '#c4aabb', hemiGround: '#8c6a54', hemiI: 1.08, fog: '#d49a7a', fogNear: 38, fogFar: 270, exposure: 1.12, clouds: 'rgba(255,150,100,0.5)', envI: 0.8},
+  night: { name: 'ليل', skyTop: '#02040c', skyMid: '#0b1736', skyBottom: '#22335a', stars: true, moon: true, sunPos: [30, 55, 45], sunColor: '#9fb4ff', sunI: 1.8, hemiSky: '#6a7cb8', hemiGround: '#2a2a34', hemiI: 0.56, fog: '#101a30', fogNear: 40, fogFar: 250, exposure: 1.45, night: true, envI: 0.8},
 };
 
 export function levelEnv(level) {
@@ -102,9 +103,7 @@ export class World {
     scene.add(this.sun); scene.add(this.sun.target);
     this.weather = null;
     this.smokeEmitters = [];
-    this.groundMap = groundTex();
-    this.groundMap.wrapS = this.groundMap.wrapT = THREE.RepeatWrapping;
-    this.groundMap.repeat.set(60, 6);
+    this.detail = 'full'; // 'lite' للموبايل: بدون خريطة بروز/خشونة للأرض (أخف على كرت الشاشة)
   }
 
   heightAt(x) {
@@ -158,6 +157,7 @@ export class World {
     scene.background = skyTexture(time);
     const fogCol = new THREE.Color(time.fog).lerp(new THREE.Color(biome.fogTint), time.night ? 0.08 : 0.35);
     scene.fog = new THREE.Fog(fogCol, time.fogNear, time.fogFar);
+    if (this.onBuild) this.onBuild(time, biome); // game.js: انعكاس السما ومستوى التفاصيل
     this.hemi.color.set(time.hemiSky); this.hemi.groundColor.set(time.hemiGround); this.hemi.intensity = time.hemiI;
     this.sun.color.set(time.sunColor); this.sun.intensity = time.sunI;
     this.sunOffset = new THREE.Vector3(...time.sunPos);
@@ -188,8 +188,14 @@ export class World {
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
-    this.groundMap.repeat.set((x1 - x0) / 8, (z1 - z0) / 8);
-    const gm = new THREE.MeshStandardMaterial({ vertexColors: true, map: this.groundMap, roughness: 1, metalness: 0 });
+    // خامة الأرض PBR من حقل ارتفاع واحد (تتكرر بدون حواف): الحاسبة تاخذ خريطة بروز حقيقية تتفاعل وية الشمس،
+    // والأجهزة الخفيفة تاخذ نفس البروز مرسوم باللون — بالحالتين نسيج واحد بس للأرض (نفس كلفة النسخة القديمة)
+    const gk = GROUND_KIND[biome.id] || 'sand', lite = this.detail === 'lite', maps = groundMaps(gk, lite ? 256 : 512);
+    const rep = new THREE.Vector2((x1 - x0) / 9, (z1 - z0) / 9);
+    const gm = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: gk === 'snow' ? 0.62 : gk === 'gravel' ? 0.86 : 0.94, metalness: 0 });
+    if (lite) { maps.map.repeat.copy(rep); gm.map = maps.map; }
+    else { maps.normalMap.repeat.copy(rep); gm.normalMap = maps.normalMap; gm.normalScale = new THREE.Vector2(1, 1); gm.color.setScalar(0.56); } // 0.56: يعوض التظليل اللي ياخذه البروز
+    gm.envMapIntensity = gk === 'snow' ? 0.9 : 0.55;
     const ground = new THREE.Mesh(geo, gm);
     ground.receiveShadow = true;
     this.group.add(ground);
@@ -198,9 +204,9 @@ export class World {
     // skyline layers
     const skyMix = new THREE.Color(time.skyBottom).lerp(fogCol, 0.5);
     (region.skyline || biome.skyline).forEach(([type, color], i) => {
-      const c = new THREE.Color(color).lerp(skyMix, time.night ? 0.72 + i * 0.1 : 0.38 + i * 0.22);
+      const c = new THREE.Color(color).lerp(skyMix, time.night ? 0.72 + i * 0.1 : 0.2 + i * 0.2);
       if (time.night) c.multiplyScalar(0.55);
-      const tex = skylineTexture(type, '#' + c.getHexString(), seed + i * 17);
+      const tex = skylineTexture(type, '#' + c.getHexString(), seed + i * 17, '#' + skyMix.getHexString(), i);
       const W = 3000, H = i === 0 ? 120 : 190;
       tex.repeat.set(i === 0 ? 3 : 2, 1);
       const m = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ map: tex, transparent: true, fog: false, depthWrite: false }));
@@ -211,7 +217,7 @@ export class World {
 
     // --- water (دجلة والفرات / الأهوار)
     if (this.water) {
-      const wm = new THREE.MeshPhongMaterial({ color: time.night ? '#1a2a40' : this.water === 'marsh' ? '#4f7a72' : '#3f6f86', specular: '#ffffff', shininess: 90, transparent: true, opacity: 0.88 });
+      const wm = this.makeWater(time.night ? '#122438' : this.water === 'marsh' ? '#3f7d72' : '#2f7592', 0.9);
       const bands = this.water === 'river' ? [[-36, -10]] : [[-150, -4.6], [4.6, z1]];
       for (const [za, zb] of bands) {
         const wg = new THREE.PlaneGeometry(x1 - x0, zb - za); wg.rotateX(-Math.PI / 2);
@@ -223,7 +229,7 @@ export class World {
 
     if (this.cross) {
       const [a, b] = this.cross;
-      const wm2 = new THREE.MeshPhongMaterial({ color: time.night ? '#1a2a40' : '#3f6f86', specular: '#ffffff', shininess: 90, transparent: true, opacity: 0.9 });
+      const wm2 = this.makeWater(time.night ? '#122438' : '#2f7592', 0.92);
       const wg = new THREE.PlaneGeometry(b - a + 16, z1 - z0, Math.min(260, Math.ceil((b - a) / 4)), 32); wg.rotateX(-Math.PI / 2);
       const water = new THREE.Mesh(wg, wm2); water.position.set((a + b) / 2, this.waterY, (z0 + z1) / 2); water.receiveShadow = true; this.group.add(water);
       this.waterMat = wm2;
@@ -248,6 +254,8 @@ export class World {
       if (this.sea && Math.abs(z) < 12) { obj.visible = false; }
       if (!obj.userData.noBake) bake(obj);
       obj.position.set(x, this.groundY(x, z) - 0.05 + yOff, z);
+      // الأغراض البعيدة بالخلفية ما ترمي ظل (ظلها ما ينشاف أصلاً) — يخفف مرحلة رسم الظلال
+      if (z < -34) obj.traverse(o => { if (o.isMesh) o.castShadow = false; });
       this.group.add(obj);
       obj.traverse(o => { if (o.userData.update) this.animated.push(o.userData.update); if (o.userData.flags) this.flags.push(...o.userData.flags); });
       return obj;
@@ -401,8 +409,18 @@ export class World {
     this.weather = { points: pts, kind, N };
   }
 
+  // مي يعكس السما: سطح ناعم شبه معدني + موج متحرك
+  makeWater(color, opacity) {
+    const n = waterNormal();
+    n.repeat.set(26, 9);
+    const c = new THREE.Color(color);
+    // لون المي نفسه يبقى واضح (إشعاع خفيف) حتى تحت ضوء الغروب، والانعكاس فوقه
+    return new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.38, roughness: 0.16, metalness: 0.06, transparent: true, opacity, normalMap: n, normalScale: new THREE.Vector2(0.3, 0.3), envMapIntensity: 0.42 });
+  }
+
   update(dt, camX, t) {
     for (const f of this.animated || []) f(t);
+    if (this.waterMat && this.waterMat.normalMap) { const o = this.waterMat.normalMap.offset; o.x = (t * 0.012) % 1; o.y = (t * 0.02) % 1; }
     for (const fl of this.flags || []) if (Math.abs(fl.root.getWorldPosition(_wp).x - camX) < 70) fl.wave(t);
     if (this.weather) {
       const p = this.weather.points.geometry.attributes.position;

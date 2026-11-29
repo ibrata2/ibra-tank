@@ -123,56 +123,77 @@ export function smokeTex() {
 }
 
 export function skyTexture(t) {
-  return canvasTex(512, 1024, (g, w, h) => {
+  // 2048×1024 حتى الغيم والشمس يبقون حادين على الشاشة العريضة (بدون تمطيط)
+  return canvasTex(2048, 1024, (g, w, h) => {
     const grd = g.createLinearGradient(0, 0, 0, h);
     grd.addColorStop(0, t.skyTop);
-    grd.addColorStop(0.55, t.skyMid);
+    grd.addColorStop(0.5, t.skyMid);
+    grd.addColorStop(0.82, t.skyBottom);
     grd.addColorStop(1, t.skyBottom);
     g.fillStyle = grd; g.fillRect(0, 0, w, h);
     const r = rng(5);
     if (t.stars) {
-      for (let i = 0; i < 500; i++) {
-        g.globalAlpha = 0.3 + r() * 0.7;
-        g.fillStyle = '#fff';
-        const s = r() < 0.05 ? 2 : 1;
-        g.fillRect(r() * w, r() * h * 0.7, s, s);
+      for (let i = 0; i < 1500; i++) {
+        g.globalAlpha = 0.25 + r() * 0.75;
+        g.fillStyle = r() < 0.15 ? '#cfe0ff' : r() < 0.1 ? '#ffe9c8' : '#fff';
+        const s = r() < 0.04 ? 2.2 : r() < 0.25 ? 1.4 : 0.9;
+        g.beginPath(); g.arc(r() * w, r() * h * 0.72, s, 0, 7); g.fill();
       }
       g.globalAlpha = 1;
     }
     if (t.sun) {
       const { x, y, color, size } = t.sun;
-      const sx = x * w, sy = y * h;
-      const halo = g.createRadialGradient(sx, sy, 0, sx, sy, size * 6);
-      halo.addColorStop(0, color); halo.addColorStop(0.15, color + 'aa'); halo.addColorStop(1, color + '00');
+      const sx = x * w, sy = y * h, R = size * 1.25;
+      // هالة واسعة ناعمة + وهج قريب + قرص صغير ساطع
+      const halo = g.createRadialGradient(sx, sy, 0, sx, sy, R * 16);
+      halo.addColorStop(0, color + 'cc'); halo.addColorStop(0.08, color + '77'); halo.addColorStop(0.3, color + '2a'); halo.addColorStop(1, color + '00');
       g.fillStyle = halo; g.fillRect(0, 0, w, h);
-      g.fillStyle = '#fffbe8'; g.beginPath(); g.arc(sx, sy, size, 0, 7); g.fill();
+      const core = g.createRadialGradient(sx, sy, 0, sx, sy, R * 2.2);
+      core.addColorStop(0, '#ffffff'); core.addColorStop(0.42, '#fffdf0'); core.addColorStop(0.5, color + 'dd'); core.addColorStop(1, color + '00');
+      g.fillStyle = core; g.beginPath(); g.arc(sx, sy, R * 2.2, 0, 7); g.fill();
     }
     if (t.moon) {
       const sx = 0.78 * w, sy = 0.18 * h;
-      const halo = g.createRadialGradient(sx, sy, 0, sx, sy, 90);
-      halo.addColorStop(0, 'rgba(200,215,255,0.5)'); halo.addColorStop(1, 'rgba(200,215,255,0)');
+      const halo = g.createRadialGradient(sx, sy, 0, sx, sy, 190);
+      halo.addColorStop(0, 'rgba(200,215,255,0.45)'); halo.addColorStop(0.3, 'rgba(200,215,255,0.14)'); halo.addColorStop(1, 'rgba(200,215,255,0)');
       g.fillStyle = halo; g.fillRect(0, 0, w, h);
-      g.fillStyle = '#eef2ff'; g.beginPath(); g.arc(sx, sy, 18, 0, 7); g.fill();
-      g.fillStyle = 'rgba(150,160,190,0.5)';
-      g.beginPath(); g.arc(sx - 5, sy - 4, 4, 0, 7); g.arc(sx + 6, sy + 5, 3, 0, 7); g.fill();
+      g.fillStyle = '#eef2ff'; g.beginPath(); g.arc(sx, sy, 26, 0, 7); g.fill();
+      g.fillStyle = 'rgba(150,160,190,0.45)';
+      g.beginPath(); g.arc(sx - 8, sy - 6, 6, 0, 7); g.arc(sx + 9, sy + 7, 4.5, 0, 7); g.arc(sx + 3, sy - 11, 3, 0, 7); g.fill();
     }
-    // clouds
+    // غيم: كتل مسطحة من تحت ومنفوشة من فوق، مع ظل خفيف بالقاعدة
     if (t.clouds) {
-      for (let i = 0; i < 14; i++) {
-        const cx = r() * w, cy = h * (0.15 + r() * 0.35), cw = 60 + r() * 120;
-        for (let k = 0; k < 8; k++) {
-          const px = cx + (r() - 0.5) * cw, py = cy + (r() - 0.5) * 18, pr = 14 + r() * 26;
+      const shade = t.night ? 'rgba(20,26,44,0.35)' : 'rgba(90,100,125,0.22)';
+      for (let i = 0; i < 16; i++) {
+        const cx = r() * w, cy = h * (0.12 + r() * 0.36), cw = 150 + r() * 330, ch = 26 + r() * 40;
+        for (let pass = 0; pass < 2; pass++) for (let k = 0; k < 22; k++) {
+          const u = r(), px = cx + (u - 0.5) * cw, lift = Math.sin(u * Math.PI);
+          const py = cy - lift * ch * r() * 0.9 + (pass ? 0 : ch * 0.28), pr = (18 + r() * 34) * (0.55 + lift * 0.7);
           const grd2 = g.createRadialGradient(px, py, 0, px, py, pr);
-          grd2.addColorStop(0, t.clouds); grd2.addColorStop(1, 'rgba(255,255,255,0)');
-          g.fillStyle = grd2; g.fillRect(px - pr, py - pr, pr * 2, pr * 2);
+          grd2.addColorStop(0, pass ? t.clouds : shade); grd2.addColorStop(1, 'rgba(255,255,255,0)');
+          g.save(); g.translate(px, py); g.scale(1.9, 1); g.translate(-px, -py);
+          g.fillStyle = grd2; g.fillRect(px - pr, py - pr, pr * 2, pr * 2); g.restore();
         }
       }
+      // خيوط غيم عالية رفيعة
+      g.globalAlpha = 0.35;
+      for (let i = 0; i < 9; i++) {
+        const px = r() * w, py = h * (0.04 + r() * 0.2), pr = 60 + r() * 120;
+        const grd2 = g.createRadialGradient(px, py, 0, px, py, pr);
+        grd2.addColorStop(0, t.clouds); grd2.addColorStop(1, 'rgba(255,255,255,0)');
+        g.save(); g.translate(px, py); g.scale(4.5, 0.22); g.translate(-px, -py);
+        g.fillStyle = grd2; g.fillRect(px - pr, py - pr, pr * 2, pr * 2); g.restore();
+      }
+      g.globalAlpha = 1;
     }
+    // غبشة الأفق: حزام فاتح قرب الأرض يربط السما بالضباب
+    const hz = g.createLinearGradient(0, h * 0.58, 0, h * 0.9);
+    hz.addColorStop(0, t.skyBottom + '00'); hz.addColorStop(1, t.skyBottom + (t.night ? '55' : 'aa'));
+    g.fillStyle = hz; g.fillRect(0, h * 0.58, w, h * 0.42);
   }, { wrap: false });
 }
 
-// Distant silhouettes
-export function skylineTexture(type, color, seed = 9) {
+export function skylineTexture(type, color, seed = 9, haze = null, layer = 0) {
   return canvasTex(2048, 512, (g, w, h) => {
     const r = rng(seed);
     g.clearRect(0, 0, w, h);
@@ -234,6 +255,17 @@ export function skylineTexture(type, color, seed = 9) {
         if (r() < 0.1) { g.beginPath(); g.arc(x + bw / 2, top + 5, bw * 0.35, Math.PI, 0); g.fill(); }
         x += bw + r() * 12;
       }
+    }
+    // ضباب المسافة: أسفل السلسلة يذوب بلون الأفق، وحافة القمة تاخذ لمسة نور — يعطي عمق بدل لون مسطح
+    if (haze) {
+      g.globalCompositeOperation = 'source-atop';
+      const hz = g.createLinearGradient(0, h * 0.12, 0, h);
+      hz.addColorStop(0, haze + '00'); hz.addColorStop(0.5, haze + (layer ? '40' : '22')); hz.addColorStop(1, haze + (layer ? '88' : '5a'));
+      g.fillStyle = hz; g.fillRect(0, 0, w, h);
+      const r2 = rng(seed + 3);
+      g.globalAlpha = 0.03;
+      for (let n = 0; n < 140; n++) { g.fillStyle = r2() > 0.5 ? '#000' : '#fff'; const px = r2() * w, py = h * (0.15 + r2() * 0.7); g.beginPath(); g.ellipse(px, py, 30 + r2() * 90, 6 + r2() * 16, -0.25 + r2() * 0.5, 0, 7); g.fill(); }
+      g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
     }
   }, { wrap: true });
 }
