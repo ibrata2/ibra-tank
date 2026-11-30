@@ -8,7 +8,8 @@ import * as THREE from 'three';
 import { World, levelEnv, BIOMES, TIMES } from './world.js';
 import { buildTruck, buildAPC, buildCrate, buildFlag, buildProp, SOLDIER_TYPES, mat } from './models.js';
 import { buildSoldierHD as buildSoldier, buildTankHD as buildTank, buildHeliHD, buildSUV, buildBoatHD, TANK_FAMILIES } from './models_hd.js';
-import { loadAllGLB, loadGLB } from './glb.js';
+import { loadAllGLB, loadGLB, glbProgress, glbPendingKeys } from './glb.js';
+import { iraqHouse, mudhif } from './iraq.js';
 import { TOUCH, NATIVE, PLATFORM, LITE, VERSION, openExt, checkWebGL, initTouch, initNative, exitApp, checkUpdate } from './mobile.js';
 import { skyEnvironment, setAnisotropy } from './look.js';
 import { updateRigs, rigTelemetry } from './rigsoldier.js';
@@ -86,7 +87,7 @@ const stats = () => ({
 });
 
 // ============================================================ PLAYER
-loadAllGLB();
+const glbReady = loadAllGLB();
 const tank = buildTank('player', 3);
 scene.add(tank.root);
 const headL = new THREE.SpotLight('#fff3d0', 0, 60, 0.45, 0.6, 1.2);
@@ -1613,13 +1614,18 @@ function stepPlay(dt) {
   if (G.mission && G.state === 'play') G.mission.update(dt);
   for (const w of world.smokeEmitters) {
     if (Math.abs(w.x - P.x) > 90) continue;
-    w.t -= dt; if (w.t <= 0) { w.t = w.rate; fx.spawn({ tex: 'smoke', additive: false, x: w.x + (Math.random() - 0.5) * 2, y: ground(w.x) + 1, z: w.z, vx: -0.8, vy: 3, life: 6, size0: 3, size1: 14, alpha: 0.5, color: '#2a2622', drag: 0.1 }); }
+    w.t -= dt; if (w.t > 0) continue;
+    w.t = w.rate;
+    if (w.small) fx.spawn({ tex: 'smoke', additive: false, x: w.x + (Math.random() - 0.5) * 0.3, y: w.y, z: w.z, vx: -0.5, vy: 1.5, life: 3.6, size0: 0.5, size1: 2.8, alpha: 0.3, color: '#cfc8bb', drag: 0.15 }); // دخان تنور خفيف
+    else fx.spawn({ tex: 'smoke', additive: false, x: w.x + (Math.random() - 0.5) * 2, y: ground(w.x) + 1, z: w.z, vx: -0.8, vy: 3, life: 6, size0: 3, size1: 14, alpha: 0.5, color: '#2a2622', drag: 0.1 });
   }
 }
 
 const clock = new THREE.Clock();
+let booted = false; // وقت شاشة التحميل ما نرسم شي (الشاشة مغطاة) حتى التحميل يخلص أسرع
 function frame() {
   requestAnimationFrame(frame);
+  if (!booted) { clock.getDelta(); return; }
   const rawDt = clock.getDelta(), dt = Math.min(0.05, rawDt);
   G.t += dt;
   governor(rawDt);
@@ -1665,8 +1671,16 @@ initNative({
 document.querySelectorAll('.ver').forEach(e => { e.textContent = VERSION; });
 checkUpdate();
 frame();
-setTimeout(() => document.body.classList.add('ready'), 100);
+// شاشة التحميل تبقى لحد ما توصل المجسمات (بنسبة حقيقية)، وبعدها تنبني المرحلة من جديد بالمجسمات الكاملة
+// حتى السيطرة والبيوت والأشجار ما تطلع بشكلها البديل أول مرة. إذا التحميل طوّل هواي نكمل بدون انتظار.
+{
+  const ld = $('loader'); let shown = false;
+  const tick = setInterval(() => { ld.textContent = `IBRA TANK… ${Math.round(glbProgress() * 100)}%`; }, 120);
+  const reveal = () => { if (shown) return; shown = true; clearInterval(tick); booted = true; document.body.classList.add('ready'); };
+  glbReady.then(() => { if (G.state === 'menu') { try { buildLevel(S.level); } catch (e) { console.warn(e); } } reveal(); });
+  setTimeout(reveal, 30000);
+}
 
 // debug hooks for automated tests
 window.__w = world; window.__tank = tank;
-window.__game = { renderer, THREE, scene, camera, world, loadGLB, rigTelemetry, FEEL, models: { buildSoldier, buildTank, buildHeliHD, buildSUV, buildBoatHD, buildTruck, buildAPC, buildProp }, startSpecial, G, P, get S() { return S; }, startGame, buildLevel, WEAPONS, spawnVehicle, spawnSoldier, spawnFriend, winch, muzzleInfo, spawnCrate, collectCrate, resolveSecret, vehicleFor, addXP, keys, stepPlay, fx, ground, nextLevel };
+window.__game = { renderer, THREE, scene, camera, world, loadGLB, glbPendingKeys, rigTelemetry, FEEL, models: { buildSoldier, buildTank, buildHeliHD, buildSUV, buildBoatHD, buildTruck, buildAPC, buildProp, iraqHouse, mudhif }, startSpecial, G, P, get S() { return S; }, startGame, buildLevel, WEAPONS, spawnVehicle, spawnSoldier, spawnFriend, winch, muzzleInfo, spawnCrate, collectCrate, resolveSecret, vehicleFor, addXP, keys, stepPlay, fx, ground, nextLevel };

@@ -9,7 +9,7 @@ const std = (color, rough = 0.85, metal = 0.05, extra = {}) => new THREE.MeshSta
 const AR_FONT = 'Tahoma, "Segoe UI", "Noto Kufi Arabic", "Noto Sans Arabic", Arial, sans-serif';
 const pick = (r, a) => a[Math.floor(r() * a.length)];
 
-function shadow(g, cast = true) { g.traverse(o => { if (o.isMesh) { o.castShadow = cast; o.receiveShadow = true; } }); return g; }
+function shadow(g, cast = true) { g.traverse(o => { if (o.isMesh) { o.castShadow = cast && !o.userData.noShadow; o.receiveShadow = !o.userData.noShadow; } }); return g; }
 
 // ============================================================ FLAG
 export function drawIraqFlag(g, w, h) {
@@ -283,6 +283,10 @@ const HOUSE_GLB = {
   house: { key: 'b_house', w: [10, 12], roof: 0.5 },
   shan: { key: 'b_shan', w: [9.5, 11.5], roof: 0.56 },
   shops: { key: 'b_shops', w: [11.5, 13.5], roof: 0.72, signs: [-0.148, 0.0375, 0.223], signY: 0.155, signW: 0.176, signH: 0.04, signZ: 0.269 },
+  // عمارة مكاتب 7 طوابق — ضوية تحذير حمرة ترمش فوق السطح
+  office: { key: 'b_office', w: [9.5, 11.5], roof: 0.78, beacon: [0.13, 0.915, -0.12] },
+  // بيت طين ريفي بحوش وتنور — دخان خفيف يطلع من التنور
+  rural: { key: 'b_rural', w: [9.5, 11.5], roof: 0.33, smoke: [0.27, 0.17, 0.3] },
 };
 const TINTS = [null, '#f3e6c8', '#e2ddd2', '#f0d9b0'];
 const houseParts = {}, houseTint = {};
@@ -291,6 +295,8 @@ function glbHouse(r, o) {
   const floors = o.floors ?? 2;
   let kind = null;
   if (o.shanasheel && floors >= 2 && GLB.b_shan) kind = 'shan';
+  else if (o.rural && floors <= 2 && GLB.b_rural && r() < 0.8) kind = 'rural';
+  else if (GLB.b_office && !o.shop && (floors >= 4 ? r() < 0.7 : floors === 3 && r() < 0.35)) kind = 'office';
   else if (GLB.b_shops && ((o.shop && floors >= 2 && r() < 0.75) || (!o.shop && floors >= 3 && r() < 0.6))) kind = 'shops';
   if (!kind && GLB.b_house && (floors <= 2 || r() < 0.4)) kind = 'house';
   if (!kind) return null;
@@ -304,7 +310,14 @@ function glbHouse(r, o) {
   const m = tint ? (houseTint[gkey + tint] || (houseTint[gkey + tint] = (() => { const q = P.material.clone(); q.color = new THREE.Color(tint); return q; })())) : P.material;
   const g = new THREE.Group();
   const mesh = new THREE.Mesh(P.geom, m); mesh.scale.setScalar(S); mesh.position.set(-cx * S, -bb.min.y * S, -cz * S); mesh.userData.keep = true; g.add(mesh);
-  if (kind !== 'shops' && r() < 0.5) { mesh.scale.x = -S; mesh.position.x = cx * S; } // نسخة معكوسة للتنويع
+  const flip = kind !== 'shops' && r() < 0.5; // نسخة معكوسة للتنويع
+  if (flip) { mesh.scale.x = -S; mesh.position.x = cx * S; }
+  const at = (v) => new THREE.Vector3((flip ? -1 : 1) * (v[0] - cx) * S, (v[1] - bb.min.y) * S, (v[2] - cz) * S);
+  if (C.beacon && !o.far) { // ضوية الطيران: ترمش كل ثانية
+    const b = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), mat('beacon', () => new THREE.MeshBasicMaterial({ color: '#ff2a1a', fog: false }))); b.position.copy(at(C.beacon)); b.userData.keep = true; b.userData.noShadow = true;
+    const ph = r() * 6; b.userData.update = (t) => { b.visible = ((t + ph) % 1.6) < 0.5; }; g.add(b);
+  }
+  if (C.smoke && !o.far && r() < 0.6) g.userData.smoke = at(C.smoke); // world.js يسجله كدخان تنور
   if (C.signs) { // لوحات المحلات
     const names = [o.shop || pick(r, SHOPS), pick(r, SHOPS), pick(r, SHOPS)];
     C.signs.forEach((sx, i) => {
@@ -446,8 +459,37 @@ export function billboard(lines, bg) {
   return shadow(g);
 }
 
+// السيطرة: مجسم GLB (غرفة الحرس، أكياس الرمل، صبّات كونكريت) — ذراع الحاجز مفصول حتى يرتفع وينزل
+const CP = { s: 8.4, armX: 0.1, armZ: 0.185, armY: [0.095, 0.135], hinge: [0.095, 0.117, 0.195], cx: -0.1, cz: -0.04 };
+let cpParts = null;
 export function checkpoint() {
   const g = new THREE.Group();
+  if (GLB.b_checkpoint) {
+    cpParts = cpParts || splitGLB(GLB.b_checkpoint, (x, y, z) => (z > CP.armZ && x > CP.armX && y > CP.armY[0] && y < CP.armY[1] ? 'arm' : 'body'));
+    const S = CP.s, m = cpParts.material, ox = -CP.cx * S, oz = -3.6 - CP.cz * S;
+    const body = new THREE.Mesh(cpParts.parts.body, m); body.scale.setScalar(S); body.position.set(ox, 0, oz); body.userData.keep = true; g.add(body);
+    if (cpParts.parts.arm) {
+      const piv = new THREE.Group(); piv.position.set(ox + CP.hinge[0] * S, CP.hinge[1] * S, oz + CP.hinge[2] * S); g.add(piv);
+      const arm = new THREE.Mesh(cpParts.parts.arm, m); arm.scale.setScalar(S); arm.position.set(-CP.hinge[0] * S, -CP.hinge[1] * S, -CP.hinge[2] * S); arm.userData.keep = true; piv.add(arm);
+      // الذراع يرتفع من تقرب الدبابة ويرجع ينزل وراها
+      let open = 1, last = null;
+      piv.userData.update = (t, camX) => {
+        const dt = last === null ? 0 : Math.min(0.1, Math.max(0, t - last)); last = t;
+        const wx = piv.getWorldPosition(_cpv).x, near = camX !== undefined && Math.abs(camX - 8 - wx) < 15;
+        open += ((near ? 1 : 0) - open) * (1 - Math.exp(-2.2 * dt));
+        piv.rotation.z = open * 1.32;
+      };
+      piv.rotation.z = 1.32;
+    }
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.85), new THREE.MeshStandardMaterial({ map: signTex('سيطرة الجيش العراقي', 'أهلاً بكم', '#2f4a2c'), roughness: 0.8 }));
+    sign.position.set(-0.1, 4.75, -2.3); g.add(sign);
+    for (const sx of [-1.5, 1.3]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.6, 0.1), mat('signpost', () => std('#5a5f5a', 0.7, 0.5))); p.position.set(sx, 3.6, -2.36); g.add(p); }
+    const tw = tWalls(4); tw.position.set(-10, 0, -4.8); g.add(tw);
+    const f = iraqFlagPole(7); f.root.position.set(-3.1, 0, -5.4); g.add(f.root);
+    g.userData.flags = [f];
+    g.userData.noBake = true;
+    return shadow(g);
+  }
   const booth = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.6, 2.2), mat('booth', () => std('#d9d4c4', 0.8, 0.1))); booth.position.set(0, 1.3, -3.2); g.add(booth);
   const roof = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.25, 2.8), mat('boothroof', () => std('#3c5a3a', 0.8, 0.1))); roof.position.set(0, 2.72, -3.2); g.add(roof);
   const win = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.8), mat('glass', () => std('#9ad4ff', 0.1, 0.9, { emissive: '#163040', emissiveIntensity: 0.6 }))); win.position.set(0, 1.7, -2.09); g.add(win);
@@ -461,6 +503,7 @@ export function checkpoint() {
   g.userData.flags = [f];
   return shadow(g);
 }
+const _cpv = new THREE.Vector3();
 
 function carBody(color, stripe) {
   const g = new THREE.Group();
@@ -546,8 +589,17 @@ export function reeds(r, n = 40) { // قصب الأهوار
   const g = new THREE.Group(); g.add(im); return g;
 }
 
+let mudhifParts = null;
 export function mudhif(r) { // مضيف القصب
   const g = new THREE.Group();
+  if (GLB.b_mudhif) { // مجسم GLB: المحور الطويل ينحط بطول الشاشة والواجهة المقوّسة مايلة شوية للكاميرا
+    if (!mudhifParts) { const sp = splitGLB(GLB.b_mudhif, () => 'all', Math.PI / 2); sp.parts.all.computeBoundingBox(); mudhifParts = { geom: sp.parts.all, material: sp.material, bb: sp.parts.all.boundingBox }; }
+    const bb = mudhifParts.bb, S = (13 + r() * 5) / (bb.max.x - bb.min.x);
+    const me = new THREE.Mesh(mudhifParts.geom, mudhifParts.material); me.scale.setScalar(S); me.position.set(-(bb.min.x + bb.max.x) / 2 * S, -bb.min.y * S, -(bb.min.z + bb.max.z) / 2 * S); me.userData.keep = true; g.add(me);
+    g.rotation.y = (r() < 0.5 ? -1 : 1) * (0.25 + r() * 0.3) + (r() < 0.5 ? 0 : Math.PI);
+    g.userData.noBake = true;
+    return shadow(g);
+  }
   const rm = mat('reedwall', () => std(0xffffff, 0.95, 0, { map: reedTex(), side: THREE.DoubleSide }));
   const len = 12 + r() * 6;
   const roofGeo = new THREE.CylinderGeometry(3.6, 3.6, len, 18, 1, true, -Math.PI / 2, Math.PI);
@@ -717,7 +769,7 @@ export function landmark(kind, r) {
 // ============================================================ PROP DISPATCH
 export function buildIraqProp(kind, r, biome, region) {
   switch (kind) {
-    case 'house': { const h = glbHouse(r, { floors: 2, far: false, wk: 0.72, snow: biome && biome.id === 'ice' }); if (h) { h.userData.noBake = true; return h; } return iraqHouse(r, { floors: 1 + (r() < 0.3 ? 1 : 0), night: region && region.night, damaged: region && region.damaged && r() < 0.5 }); }
+    case 'house': { const rural = !!biome && biome.id !== 'city' && biome.id !== 'ruins'; const h = glbHouse(r, { floors: 2, far: false, wk: rural ? 0.82 : 0.72, snow: biome && biome.id === 'ice', rural }); if (h) { h.userData.noBake = true; return h; } return iraqHouse(r, { floors: 1 + (r() < 0.3 ? 1 : 0), night: region && region.night, damaged: region && region.damaged && r() < 0.5 }); }
     case 'orange': return orangeTree(r);
     case 'reeds': return reeds(r);
     case 'mudhif': return mudhif(r);

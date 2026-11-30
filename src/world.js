@@ -148,7 +148,7 @@ export class World {
     this.water = F.has('marsh') ? 'marsh' : F.has('river') ? 'river' : null;
     this.waterY = this.water === 'marsh' ? -0.75 : -1.3;
     if (this.cross) this.waterY = -1.1;
-    this.animated = []; this.flags = [];
+    this.animated = []; this.flags = []; this.cookSmoke = [];
     const r = rng(seed);
     this.seeds = [r() * 6, r() * 6, r() * 6, r() * 6];
     this.hills = biome.hills;
@@ -258,6 +258,7 @@ export class World {
       if (z < -34) obj.traverse(o => { if (o.isMesh) o.castShadow = false; });
       this.group.add(obj);
       obj.traverse(o => { if (o.userData.update) this.animated.push(o.userData.update); if (o.userData.flags) this.flags.push(...o.userData.flags); });
+      if (obj.userData.smoke && z > -40) { obj.updateMatrixWorld(true); const p = obj.localToWorld(obj.userData.smoke.clone()); this.cookSmoke.push({ x: p.x, y: p.y, z: p.z, t: r() * 2, rate: 0.5, small: true }); } // دخان التنور
       return obj;
     };
     const place = (x, z, kind, scale = 1) => {
@@ -305,7 +306,7 @@ export class World {
         const cx = x + w / 2, z = -(4.2 + d / 2);
         h.position.set(cx, Math.min(this.groundY(x, z), this.groundY(x + w, z), this.groundY(cx, z)) - 0.1, z);
         bake(h); this.group.add(h);
-        h.traverse(o => { if (o.userData.flags) this.flags.push(...o.userData.flags); });
+        h.traverse(o => { if (o.userData.flags) this.flags.push(...o.userData.flags); if (o.userData.update) this.animated.push(o.userData.update); });
         x += w + (r() < 0.18 ? 4 + r() * 6 : 0.05);
         // generator wires & poles in front of houses
         if (lastPole === null || x - lastPole > 18 + r() * 10) {
@@ -383,8 +384,8 @@ export class World {
       }
     }
     this.perf.end = performance.now() - T0;
-    // smoke columns
-    this.smokeEmitters = [];
+    // smoke columns (+ دخان تنانير البيوت الريفية)
+    this.smokeEmitters = this.cookSmoke;
     if (biome.smoke || region.damaged) {
       for (let x = 30; x < length + 100; x += 40 + r() * 60) this.smokeEmitters.push({ x, z: -15 - r() * 60, t: 0, rate: 0.12 });
     }
@@ -419,7 +420,7 @@ export class World {
   }
 
   update(dt, camX, t) {
-    for (const f of this.animated || []) f(t);
+    for (const f of this.animated || []) f(t, camX);
     if (this.waterMat && this.waterMat.normalMap) { const o = this.waterMat.normalMap.offset; o.x = (t * 0.012) % 1; o.y = (t * 0.02) % 1; }
     for (const fl of this.flags || []) if (Math.abs(fl.root.getWorldPosition(_wp).x - camX) < 70) fl.wave(t);
     if (this.weather) {
