@@ -673,7 +673,35 @@ export function oilTank() {
 }
 
 // ============================================================ LANDMARKS (معالم)
+// معالم العراق من مجسمات GLB: h = الارتفاع بالمتر، rotY = تدوير حتى الواجهة المهمة تواجه الكاميرا
+// (الحدباء تندار حتى ميلانها المشهور يبين من الجنب)
+const LANDMARK_GLB = {
+  ziggurat: { key: 'lm_ziggurat', h: 34 },
+  malwiya: { key: 'lm_malwiya', h: 57 },
+  hadba: { key: 'lm_hadba', h: 50, rotY: -Math.PI / 2 },
+  ishtar: { key: 'lm_ishtar', h: 27, walls: true },
+};
+const lmParts = {};
+function glbLandmark(kind) {
+  const C = LANDMARK_GLB[kind]; if (!C || !GLB[C.key]) return null;
+  let P = lmParts[kind];
+  if (!P) { const sp = splitGLB(GLB[C.key], () => 'all', C.rotY || 0); if (!sp) return null; sp.parts.all.computeBoundingBox(); P = lmParts[kind] = { geom: sp.parts.all, material: sp.material, bb: sp.parts.all.boundingBox }; }
+  const bb = P.bb, S = C.h / (bb.max.y - bb.min.y);
+  const g = new THREE.Group();
+  const me = new THREE.Mesh(P.geom, P.material); me.scale.setScalar(S);
+  me.position.set(-(bb.min.x + bb.max.x) / 2 * S, -bb.min.y * S, -(bb.min.z + bb.max.z) / 2 * S); me.userData.keep = true; g.add(me);
+  if (C.walls) { // سور بابل يكمل على الجانبين من حافة المجسم
+    const half = (bb.max.x - bb.min.x) / 2 * S, wall = mat('babwall', () => { const t = oldBrickTex('#c4a46e'); t.repeat.set(10, 2); return std(0xffffff, 0.95, 0, { map: t }); });
+    for (const sgn of [-1, 1]) {
+      const w = new THREE.Mesh(new THREE.BoxGeometry(48, 12, 5), wall); w.position.set(sgn * (half + 23), 6, -2); g.add(w);
+      for (let k = -22; k <= 22; k += 4) { const c = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 5.2), wall); c.position.set(sgn * (half + 23) + k, 13, -2); g.add(c); }
+    }
+  }
+  return shadow(g);
+}
+
 export function landmark(kind, r) {
+  const gl = glbLandmark(kind); if (gl) return gl;
   const g = new THREE.Group();
   if (kind === 'hadba') { // منارة الحدباء
     const m = mat('hadbam', () => { const t = hadbaTex(); t.repeat.set(3, 4); return std(0xffffff, 0.95, 0, { map: t }); });
