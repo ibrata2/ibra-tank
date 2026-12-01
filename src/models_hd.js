@@ -291,6 +291,14 @@ function buildSoldierGLB(P, S, typeKey, friendly, tier, poses, opts) {
   }
   return { root, body };
 }
+// شخص مدني من مجسم GLB بوضعية A (من مكتبة IBRA): نفس تقسيم المفاصل مال الجنود بس بدون سلاح وإيده نازلة
+const civProto = {};
+export function buildCivilianGLB(key, height = 1.74) {
+  if (!GLB[key]) return null;
+  if (!civProto[key]) { const P = soldierGLB(key); civProto[key] = buildSoldierGLB(P, height / P.H, 'civ', false, 0, [0.1, 0.18, 0.1, 0.18], {}); shadowAll(civProto[key].root); }
+  const root = civProto[key].root.clone(true), q = (n) => root.getObjectByName(n);
+  return { root, body: q('body'), hipL: q('hipL'), hipR: q('hipR'), kneeL: q('kneeL'), kneeR: q('kneeR'), armL: q('armL'), armR: q('armR'), head: q('head') };
+}
 function buildSoldierRaw(typeKey, uniformKey, seed, friendly, opts) {
   const sk = soldierKey(typeKey, friendly, opts);
   if (sk && GLB[sk]) return buildSoldierRawGLB(typeKey, uniformKey, seed, friendly, opts, sk);

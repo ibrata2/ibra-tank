@@ -14,6 +14,7 @@ import { TOUCH, NATIVE, PLATFORM, LITE, VERSION, openExt, checkWebGL, initTouch,
 import { skyEnvironment, setAnisotropy } from './look.js';
 import { updateRigs, rigTelemetry } from './rigsoldier.js';
 import { FX } from './fx.js';
+import { Civilians } from './civ.js';
 import { Sfx } from './audio.js';
 import { rng, markerTex, iraqFlagTexture, drawIraqFlagCanvas } from './textures.js';
 
@@ -42,6 +43,10 @@ world.onBuild = (time, biome) => {
   world.detail = TOUCH && S.quality !== 'high' ? 'lite' : 'full';
 };
 const fx = new FX(scene);
+const civs = new Civilians(scene);
+// آخر انفجار (المدنيين يهربون منه)
+const _boom = fx.explosion.bind(fx); let lastBoom = { x: -1e9, t: -1e9 };
+fx.explosion = (x, y, size = 1, opts = {}) => { lastBoom = { x, t: G.t || 0 }; return _boom(x, y, size, opts); };
 const sfx = new Sfx();
 
 function resize() {
@@ -841,8 +846,16 @@ class Mission {
 // ============================================================ LEVEL BUILD
 const CombinedMission = makeCombinedMission(Mission, { scene, camera, G, P, world, tank, ground, stats, toast, refreshVehicle, addXP, getFlight: () => flight, winch, fx, sfx, spawnFriend });
 
+// خطر قريب من مدني: عدو حي، أو انفجار صار هسه
+function civDanger(x) {
+  if (G.t - lastBoom.t < 3 && Math.abs(lastBoom.x - x) < 26) return { x: lastBoom.x };
+  let best = null, bd = 30;
+  for (const e of G.enemies) { if (e.dead) continue; const d = Math.abs(e.x - x); if (d < bd) { bd = d; best = e; } }
+  return best ? { x: best.x } : null;
+}
 function clearLevel() {
   winch.cancel();
+  civs.clear();
   for (const e of G.enemies) scene.remove(e.m.root);
   for (const p of G.proj) scene.remove(p.mesh);
   for (const c of G.crates) scene.remove(c.c.root);
@@ -867,6 +880,7 @@ function buildLevel(L) {
   }
   const override = { biome, time, region, ...(combinedMode ? {cross:mission.combined.cross,flatZones:[[mission.combined.pad-15,mission.combined.pad+15],[mission.combined.dock-22,mission.combined.dock+2]]} : P.vehicle === 'boat' ? { cross: [-200, mission.length + 200], sea: true } : {}) };
   world.build(L, mission.length, L * 131 + 7 + (secretStage ? 9001 : 0), override);
+  civs.setup(world, !combinedMode && P.vehicle !== 'boat');
   refreshVehicle();
   G.region = region;
   G.biome = biome; G.time = time;
@@ -1031,10 +1045,14 @@ function updateSoldier(e, dt) {
   if (P.vehicle === 'tank' && dist < 3.4 && Math.abs(P.vx) > 1.5 && P.disabled <= 0) { damageEnemy(e, 9999, Math.sign(P.vx), true); G.shake = Math.max(G.shake, 0.15); return; }
   // مزج مستمر بين الوقوف والمشي (بدون قفزة مفاصل بإطار واحد)
   e.walk01 = lerp(e.walk01 || 0, moving ? 1 : 0, 1 - Math.exp(-10 * dt));
-  e.walkT += dt * 9 * Math.max(e.walk01, moving ? 0.35 : 0);
-  const sw = Math.sin(e.walkT) * 0.65 * e.walk01;
+  // سرعة الخطوة تتبع سرعة المشي (الرجل ما تزحلق على الأرض): الخطوة الكاملة ≈ 2.2 متر،
+  // ومن يتراجع وهو مواجه للدبابة رجليه تمشي بالعكس
+  const v = moving * speed, back = moving !== 0 && Math.sign(moving) !== e.facing ? -1 : 1;
+  e.walkT += dt * back * (Math.PI * 2 * Math.abs(v) / 2.2) * Math.max(e.walk01, moving ? 0.35 : 0);
+  const sw = Math.sin(e.walkT) * Math.min(0.75, 0.42 + Math.abs(v) * 0.07) * e.walk01;
   e.m.legL.rotation.z = sw; e.m.legR.rotation.z = -sw; e.m.pose();
-  e.m.root.position.set(e.x, e.y + Math.abs(Math.cos(e.walkT)) * 0.06 * e.walk01, e.z);
+  if (!e.m.rigged) e.m.body.rotation.z = -0.06 * e.walk01 * back; // ميلان خفيف لگدام وهو يمشي
+  e.m.root.position.set(e.x, e.y + Math.abs(Math.cos(e.walkT)) * 0.05 * e.walk01, e.z);
   e.m.body.rotation.y = e.facing > 0 ? 0 : Math.PI;
   // shooting
   e.cd -= dt;
@@ -1077,6 +1095,12 @@ function updateVehicle(e, dt) {
   // don't drive through player
   if (world.inRiver && world.inRiver(e.x)) { e.x -= e.vx * dt; e.vx = 0; }
   if (P.vehicle === 'tank' && Math.abs(P.x - e.x) < (e.w / 2 + 3.6)) { e.x = P.x - Math.sign(dx) * (e.w / 2 + 3.6); e.vx = 0; }
+  // مركبات العدو ما تدخل ببعضها: اللي ورا يوقف ورا اللي گدامه (والمحطمة على الشارع تسد الطريق هم)
+  for (const o of G.enemies) {
+    if (o === e || o.kind === 'soldier' || o.kind === 'heli' || o.falling || !o.m || Math.abs(o.m.root.position.z - e.z) > 2.6) continue;
+    const gap = ((o.w || 4) + (e.w || 4)) / 2 + 0.8, d = o.x - e.x;
+    if (Math.abs(d) < gap && Math.sign(d) === Math.sign(P.x - e.x)) { e.x = o.x - Math.sign(d) * gap; e.vx = 0; }
+  }
   e.y = ground(e.x);
   e.facing = want;
   const sl = slopeAt(e.x, e.w * 0.35);
@@ -1194,9 +1218,11 @@ function heliImpact(e, gy) {
 function shoveWreck(e, dt) {
   if (!e.shove) {
     if (P.vehicle !== 'tank' || e.kind === 'soldier' || e.sinking || e.falling || e.kind === 'gunboat' || e.kind === 'ship') return;
-    if (Math.abs(e.m.root.position.z) > 3 || Math.abs(P.x - e.x) > (e.w || 4) / 2 + 3.2 || Math.abs(P.vx) < 0.4) return;
-    const side = (e.m.root.position.z || 0) > 0.3 ? 1 : (e.m.root.position.z || 0) < -0.3 ? -1 : (Math.random() < 0.5 ? -1 : 1);
-    e.shove = { t: 0, z0: e.m.root.position.z, z1: side * (5.5 + Math.random() * 2), x0: e.x, x1: e.x + Math.sign(P.vx) * (1 + Math.random() * 1.5), r0: e.m.root.rotation.y, r1: e.m.root.rotation.y + side * Math.sign(P.vx) * (0.35 + Math.random() * 0.4) };
+    if (Math.abs(e.m.root.position.z) > 3 || Math.abs(P.x - e.x) > (e.w || 4) / 2 + 4.1 || Math.abs(P.vx) < 0.4 || Math.sign(e.x - P.x) !== Math.sign(P.vx)) return;
+    const side = (e.m.root.position.z || 0) > 0.3 ? 1 : (e.m.root.position.z || 0) < -0.3 ? -1 : (Math.random() < (world.street ? 0.25 : 0.5) ? -1 : 1);
+    // بالشارع البيوت لاصگة بالرصيف (z=-4.2): ما ندفع الحطام لداخل بيت — للرصيف بس أو للجهة الثانية
+    const zs = side < 0 && world.street ? -(2.9 + Math.random() * 0.6) : side * (5.5 + Math.random() * 2);
+    e.shove = { t: 0, z0: e.m.root.position.z, z1: zs, x0: e.x, x1: e.x + Math.sign(P.vx) * (1 + Math.random() * 1.5), r0: e.m.root.rotation.y, r1: e.m.root.rotation.y + side * Math.sign(P.vx) * (0.35 + Math.random() * 0.4) };
     sfx.explosion(0.6, (e.x - P.x) / 30, 0.5); G.shake = Math.max(G.shake, 0.22);
     P.vx *= 0.6; // الدبابة تثقل لحظة من الدفعة
   }
@@ -1251,7 +1277,7 @@ function updateDead(e, dt) {
       fx.spawn({ tex: 'smoke', additive: false, x: e.x + (Math.random() - 0.5) * 2, y: e.y + 2, z: (Math.random() - 0.5), vx: -0.6, vy: 2.5, life: 3, size0: 1, size1: 5, alpha: 0.6, color: '#222' });
       if (Math.random() < 0.5) fx.spawn({ tex: 'fire', x: e.x + (Math.random() - 0.5) * 2, y: e.y + 1.5, vy: 1.5, life: 0.5, size0: 1.2, size1: 0.4 });
     }
-    if (!e.falling && e.deadT > 0.8) shoveWreck(e, dt);
+    if (!e.falling && e.deadT > 0.25) shoveWreck(e, dt);
     if (e.deadT > 40) e.remove = true;
   }
 }
@@ -1399,6 +1425,17 @@ window.addEventListener('blur', () => { keys.clear(); firing = false; if (touch)
 const down = (...codes) => codes.some(c => keys.has(c));
 
 // ============================================================ PLAYER UPDATE
+// الدبابة ما تعبر من خلال سيارات/دبابات العدو: الحية توقفها، والمحطمة توقفها لحظة لحد ما تنزاح للجانب
+const VEH_HALF = 3.6;
+function tankContact() {
+  for (const e of G.enemies) {
+    if (e.kind === 'soldier' || e.kind === 'heli' || e.kind === 'gunboat' || e.kind === 'ship' || e.falling || e.sinking || !e.m) continue;
+    if (Math.abs(e.m.root.position.z) > 2.6) continue;
+    if (e.dead && e.shove && e.shove.t > 0.45) continue;
+    const gap = (e.w || 4) / 2 + VEH_HALF, d = e.x - P.x;
+    if (Math.abs(d) < gap) { P.x = e.x - Math.sign(d || -P.facing) * gap; if (Math.sign(P.vx) === Math.sign(d)) P.vx *= e.dead ? 0.5 : 0; }
+  }
+}
 function updatePlayer(dt) {
   const st = stats();
   const left = down('ArrowLeft', 'KeyA'), right = down('ArrowRight', 'KeyD');
@@ -1417,6 +1454,7 @@ function updatePlayer(dt) {
   const xMin = G.xMin ?? 2, xMax = G.xMax ?? G.length + 25;
   P.x = clamp(P.x + P.vx * dt, xMin, xMax);
   if (P.x <= xMin || P.x >= xMax) P.vx = 0;
+  if (P.vehicle === 'tank') tankContact();
   if (P.vehicle === 'heli' && flight) {
     if (down('KeyR') && P.disabled <= 0) P.alt += dt * 5;
     if (down('KeyF') && P.disabled <= 0) P.alt -= dt * 5;
@@ -1731,6 +1769,7 @@ function frame() {
   if (G.state !== 'paused') {
     fx.update(dt, ground);
     world.update(dt, G.state === 'menu' ? P.x : G.camX, G.t);
+    if (G.state === 'play' && !G.special) civs.update(dt, G.camX, { x: P.x, vehicle: P.vehicle }, civDanger);
   }
   if (G.freeCam) { /* debug */ } else if (G.special && G.state !== 'menu') G.special.camera(dt); else if(G.mission?.transfer)G.mission.camera(dt);else updateCamera(dt, G.t);
   renderer.render(scene, camera);
@@ -1769,4 +1808,4 @@ frame();
 
 // debug hooks for automated tests
 window.__w = world; window.__tank = tank;
-window.__game = { renderer, THREE, scene, camera, world, loadGLB, glbPendingKeys, damageEnemy, rigTelemetry, FEEL, models: { buildSoldier, buildTank, buildHeliHD, buildSUV, buildBoatHD, buildTruck, buildAPC, buildProp, iraqHouse, mudhif, buildIraqProp }, startSpecial, G, P, get S() { return S; }, startGame, buildLevel, WEAPONS, spawnVehicle, spawnSoldier, spawnFriend, winch, muzzleInfo, spawnCrate, collectCrate, resolveSecret, vehicleFor, addXP, keys, stepPlay, fx, ground, nextLevel };
+window.__game = { civs, renderer, THREE, scene, camera, world, loadGLB, glbPendingKeys, damageEnemy, rigTelemetry, FEEL, models: { buildSoldier, buildTank, buildHeliHD, buildSUV, buildBoatHD, buildTruck, buildAPC, buildProp, iraqHouse, mudhif, buildIraqProp }, startSpecial, G, P, get S() { return S; }, startGame, buildLevel, WEAPONS, spawnVehicle, spawnSoldier, spawnFriend, winch, muzzleInfo, spawnCrate, collectCrate, resolveSecret, vehicleFor, addXP, keys, stepPlay, fx, ground, nextLevel };

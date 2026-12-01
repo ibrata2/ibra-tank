@@ -12,6 +12,19 @@ export const LITE = typeof __LITE__ !== 'undefined' && __LITE__;
 export const VERSION = pkgVersion.version;
 const plugin = (n) => { try { return NATIVE && CAP.Plugins ? CAP.Plugins[n] : null; } catch (e) { return null; } };
 
+// موقعي — صفحة اللعبة عليه تنعرف من الموقع نفسه (رابطها الجميل /app/…) وكل روابط التحديث تروح لها بدل GitHub
+export const SITE = 'https://ibraprogram.netlify.app';
+export let GAME_PAGE = SITE + '/app/ibra-tank';
+function setGamePage(u) {
+  GAME_PAGE = u;
+  for (const a of document.querySelectorAll('a.game-page')) a.href = u;
+}
+// أي رابط عليه data-ext يفتح بالمتصفح الخارجي (ما يطلع من اللعبة)
+document.addEventListener('click', (e) => {
+  const a = e.target.closest && e.target.closest('a[data-ext]');
+  if (!a) return;
+  e.preventDefault(); openExt(a.href);
+});
 export function openExt(url) {
   if (window.ibra && window.ibra.open) return window.ibra.open(url);
   if (NATIVE) { location.href = url; return; } // كاباسيتور يفتحه بالتطبيق أو المتصفح الخارجي
@@ -132,7 +145,7 @@ function renderUpdate() {
 async function startUpdate() {
   if (UPD.state === 'downloading') return;
   const pl = updPlugin();
-  if (!pl || !UPD.apk) return openExt(UPD.url);
+  if (!pl || !UPD.apk) return openExt(GAME_PAGE);
   UPD.state = 'downloading'; UPD.p = 0; renderUpdate();
   try {
     if (!updListen) { try { await pl.addListener('progress', (d) => { UPD.p = d.p; UPD.state = d.p >= 1 ? 'installing' : 'downloading'; renderUpdate(); }); } catch (e) { /* ignore */ } updListen = true; }
@@ -140,7 +153,18 @@ async function startUpdate() {
     UPD.state = r && r.needPermission ? 'allow' : 'installing'; renderUpdate();
   } catch (e) { UPD.state = 'error'; renderUpdate(); }
 }
+async function findGamePage() {
+  try {
+    const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 9000);
+    const r = await fetch(SITE + '/api/apps', { signal: ctl.signal, cache: 'no-store' }); clearTimeout(to);
+    if (!r.ok) return;
+    const apps = await r.json();
+    const a = (Array.isArray(apps) ? apps : []).find((x) => /ibra[\s-]*tank/i.test((x.name || '') + ' ' + (x.slug || '')) || /درع العراق/.test(x.name || ''));
+    if (a && a.slug) setGamePage(SITE + '/app/' + encodeURIComponent(a.slug));
+  } catch (e) { /* بدون نت: يبقى الرابط الافتراضي */ }
+}
 export async function checkUpdate() {
+  setGamePage(GAME_PAGE); findGamePage();
   renderUpdate();
   try {
     const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 9000);

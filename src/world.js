@@ -14,6 +14,7 @@ const SKY_PHOTO = {
   marsh: { key: 'marsh', aspect: 345 / 2048, f: 0.42, hc: 18, base: 0 },
   mountains: { key: 'mountains', aspect: 458 / 2048, f: 0.62, hc: 70, base: 10 }, ice: { key: 'mountains', aspect: 458 / 2048, f: 0.62, hc: 70, base: 10 },
 };
+const STREET_KINDS = new Set(['parked', 'stuta', 'kiapick', 'bike', 'wreckcar', 'wreckpick']);
 export function groundPhoto(id, region) {
   if (id === 'desert' && region && /الناصرية|السماوة/.test(region.name || '')) return 'cracked';
   return { desert: 'sand', palms: 'grass', countryside: 'grass', marsh: 'cracked', city: 'asphalt', ruins: 'rubble', mountains: 'rock', ice: 'snow' }[id] || 'sand';
@@ -160,6 +161,7 @@ export class World {
     this.flatZones = override && override.flatZones || null;
     this.biome = biome; this.time = time; this.length = length; this.region = region;
     const F = new Set(region.features || []);
+    this.street = F.has('street'); // الشارع: البنايات تبدي من z=-4.2
     this.water = F.has('marsh') ? 'marsh' : F.has('river') ? 'river' : null;
     this.waterY = this.water === 'marsh' ? -0.75 : -1.3;
     if (this.cross) this.waterY = -1.1;
@@ -308,7 +310,7 @@ export class World {
     const place = (x, z, kind, scale = 1) => {
       if (isWet(x, z) && kind !== 'reeds' && kind !== 'boat') return null;
       const p = buildIraqProp(kind, r, biome, region);
-      p.rotation.y = (kind === 'ruin' || kind === 'building' || kind === 'house' || kind === 'pump' || kind === 'taxi' || kind === 'kia') ? (r() - 0.5) * 0.4 : r() * Math.PI * 2;
+      p.rotation.y = (kind === 'ruin' || kind === 'building' || kind === 'house' || kind === 'pump' || kind === 'taxi' || kind === 'kia' || STREET_KINDS.has(kind)) ? (r() - 0.5) * 0.4 : r() * Math.PI * 2;
       p.scale.setScalar(scale);
       return add(p, x, z);
     };
@@ -359,6 +361,8 @@ export class World {
           if (r() < 0.35) { const gn = buildIraqProp('generator', r, biome, region); gn.rotation.y = (r() - 0.5) * 0.2; add(gn, x + 2.6, -3.7); } // مولدة الحي
         }
         if (r() < 0.1) { const s = streetSign(names[si++ % names.length]); add(s, x, -2.9); }
+        // سيارات واگفة جنب الرصيف (وبالمناطق المدمرة سيارات محروگة متروكة)
+        else if (r() < 0.32) { const k = damaged && r() < 0.5 ? (r() < 0.6 ? 'wreckcar' : 'wreckpick') : r() < 0.85 ? 'parked' : (r() < 0.5 ? 'stuta' : 'kiapick'); const cx = x - w / 2; if (!isReserved(cx) && Math.abs(cx - lastPole) > 3.2 && Math.abs(cx - lastPole - 2.6) > 3.2) { const c = buildIraqProp(k, r, biome, region); c.rotation.y = (r() - 0.5) * 0.06; add(c, cx, -3.35); } }
       }
       // second row: taller buildings
       for (let x2 = -60; x2 < length + 140;) {
@@ -383,18 +387,22 @@ export class World {
         let k = pick();
         if (k === 'building') k = r() < 0.5 ? 'ruin' : 'house';
         if (k === 'pump' || k === 'oiltank') { place(x, -9 - r() * 4, k, 1); continue; }
+        if (k === 'house' && (biome.id === 'countryside' || biome.id === 'palms') && r() < 0.5 && !isReserved(x + 6)) place(x + 6, -5 - r() * 2, ['stuta', 'kiapick', 'bike'][Math.floor(r() * 3)], 1);
         if (isReserved(x)) continue;
         place(x, -5.5 - r() * 4, k, 0.8 + r() * 0.3);
       }
     }
     // --- foreground (near camera) small things
     const fg = ['rock', 'bush', 'debris', 'barrels'].filter(k => biome.props[k] || k === 'rock');
-    if (F.has('street')) fg.push('taxi', 'kia', 'taxi', 'barrels');
+    if (F.has('street')) fg.push('taxi', 'kia', 'parked', 'parked', 'stuta', 'barrels');
+    if (biome.id === 'ruins' || region.damaged) fg.push('wreckcar', 'wreckpick');
+    if (biome.id === 'countryside' || biome.id === 'palms') fg.push('stuta', 'kiapick', 'bike');
+    if (biome.id === 'desert') fg.push('wreckpick');
     if (biome.id === 'marsh') fg.push('reeds', 'reeds', 'reeds');
     if (region.props && region.props.orange) fg.push('orange');
     for (let x = x0 + 20; x < x1; x += 10 + r() * 16) {
       const k = fg[Math.floor(r() * fg.length)];
-      place(x, 5 + r() * 9, k, k === 'taxi' || k === 'kia' ? 1 : k === 'reeds' ? 0.45 : 0.7 + r() * 0.5);
+      place(x, 5 + r() * 9, k, k === 'taxi' || k === 'kia' || STREET_KINDS.has(k) ? 1 : k === 'reeds' ? 0.45 : 0.7 + r() * 0.5);
     }
 
     this.perf.bands = performance.now() - T0;
@@ -408,18 +416,32 @@ export class World {
     for (let x = 220; x < length - 40; x += 260) add(billboard([pickOne(r, SLOGANS), `محافظة ${region.gov}`], '#7a1f1f'), x, -4.8);
 
     // --- oil fields (حقول النفط)
-    if (F.has('oil')) {
-      for (let x = 40; x < length + 80; x += 45 + r() * 50) add(flareStack(), x, -35 - r() * 40);
-      for (let x = 20; x < length + 80; x += 30 + r() * 30) add(pumpjack(), x, -14 - r() * 10).rotation.y = (r() - 0.5) * 0.3;
-      const pm = new THREE.MeshStandardMaterial({ color: '#8a8a84', metalness: 0.7, roughness: 0.4 });
-      const pg = new THREE.CylinderGeometry(0.45, 0.45, x1 - x0, 12); pg.rotateZ(Math.PI / 2);
-      const pipe = new THREE.Mesh(pg, pm); pipe.position.set((x0 + x1) / 2, this.groundY(0, -11) + 1.0, -11); pipe.castShadow = true; this.group.add(pipe);
-      for (let x = x0; x < x1; x += 12) { const s = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.2, 0.8), pm); s.position.set(x, this.groundY(x, -11) + 0.4, -11); this.group.add(s); }
+    // أماكن الأغراض الكبيرة محجوزة حتى ما يتداخلن (مضخة فوك مضيف، مشعل بنص المي…)
+    const occ = this.occupied = [];
+    const freeAt = (x, z, rad) => occ.every((o) => Math.hypot(o.x - x, (o.z - z) * 1.3) > o.r + rad);
+    const dry = (x, z, m = 0.35) => !this.water && !this.cross ? true : this.groundY(x, z) > this.waterY + m;
+    const claim = (x, z, rad) => { occ.push({ x, z, r: rad }); return true; };
+    if (biome.id === 'marsh') {
+      // المضايف أول شي (هي علامة الأهوار) وبعدين النفط بالأماكن اليابسة الفارغة
+      for (let x = 30; x < length + 60; x += 50 + r() * 50) { const z = -16 - r() * 18; if (!freeAt(x, z, 11)) continue; claim(x, z, 11); const m = mudhif(r); m.position.set(x, this.waterY + 0.15, z); this.group.add(m); const base = new THREE.Mesh(new THREE.CylinderGeometry(9, 10, 1, 20), new THREE.MeshStandardMaterial({ color: '#6a5a3a', roughness: 1 })); base.scale.z = 0.6; base.position.set(x, this.waterY - 0.3, z); this.group.add(base); }
     }
-    // --- marshes: reeds, mudhif, boats
+    if (F.has('oil')) {
+      for (let x = 40; x < length + 80; x += 45 + r() * 50) { const z = -35 - r() * 40; if (dry(x, z, 0.2) && freeAt(x, z, 6) && claim(x, z, 6)) add(flareStack(), x, z); }
+      for (let x = 20; x < length + 80; x += 30 + r() * 30) { const z = -15 - r() * 10; if (dry(x, z) && freeAt(x, z, 5) && claim(x, z, 5)) add(pumpjack(), x, z).rotation.y = (r() - 0.5) * 0.3; }
+      // أنبوب النفط: ورا الشارع، يمشي ويه الأرض على ركائز، وينقطع بالمي
+      const pm = new THREE.MeshStandardMaterial({ color: '#8a8a84', metalness: 0.7, roughness: 0.4 });
+      const PZ = -26, SEG = 6;
+      for (let x = x0; x < x1; x += SEG) {
+        const ya = this.groundY(x, PZ), yb = this.groundY(x + SEG, PZ);
+        if (!dry(x, PZ, 0.4) || !dry(x + SEG, PZ, 0.4)) continue;
+        const pg = new THREE.CylinderGeometry(0.4, 0.4, Math.hypot(SEG, yb - ya) + 0.05, 10); pg.rotateZ(Math.PI / 2);
+        const pipe = new THREE.Mesh(pg, pm); pipe.position.set(x + SEG / 2, (ya + yb) / 2 + 0.75, PZ); pipe.rotation.z = Math.atan2(yb - ya, SEG); pipe.castShadow = true; this.group.add(pipe);
+        if (Math.round(x / SEG) % 2 === 0) { const sp = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.8, 0.9), pm); sp.position.set(x, ya + 0.35, PZ); this.group.add(sp); }
+      }
+    }
+    // --- marshes: reeds (المضايف انبنت فوق ويه حجز الأماكن)
     if (biome.id === 'marsh') {
       for (let i = 0; i < length / 3; i++) { const x = x0 + r() * (x1 - x0), z = -6 - r() * 60; const rd = reeds(r, 30); add(rd, x, z); rd.position.y = Math.max(rd.position.y, this.waterY - 0.6); }
-      for (let x = 30; x < length + 60; x += 50 + r() * 50) { const m = mudhif(r); const z = -16 - r() * 18; m.position.set(x, this.waterY + 0.15, z); this.group.add(m); const base = new THREE.Mesh(new THREE.CylinderGeometry(9, 10, 1, 20), new THREE.MeshStandardMaterial({ color: '#6a5a3a', roughness: 1 })); base.scale.z = 0.6; base.position.set(x, this.waterY - 0.3, z); this.group.add(base); }
     }
     if (F.has('boats') && this.water) {
       for (let x = 20; x < length + 80; x += 25 + r() * 40) {

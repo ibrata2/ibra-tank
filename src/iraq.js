@@ -373,10 +373,13 @@ export function iraqHouse(r, o = {}) {
     if (!o.plainRoof && r() < 0.18) { const f = iraqFlagPole(3.2); f.root.position.set(w / 2 - 0.6, H, fz - 0.6); g.add(f.root); g.userData.flags = [f]; }
   } else {
     // shell holes
-    const hm = mat('hole', () => new THREE.MeshBasicMaterial({ color: '#0d0b09' }));
-    for (let i = 0; i < 2 + r() * 3; i++) {
-      const hole = new THREE.Mesh(new THREE.CircleGeometry(0.3 + r() * 0.5, 7), hm);
-      hole.position.set((r() - 0.5) * (w - 2), 4 + r() * Math.max(0.5, H - 6), fz + 0.03); hole.rotation.z = r() * 3; g.add(hole);
+    // فتحات قذائف: حافة طابوق مكسور فاتحة حوالين فجوة غامقة — وكلها تحت أوطى نقطة بالسطح المتهدم (ما تطفي بالهوا)
+    const hm = mat('holeDark', () => std('#1b1611', 1, 0)), rim = mat('holeRim', () => std('#8a7762', 1, 0));
+    const top = H - Math.min(H * 0.45, 5) - 1.2;
+    for (let i = 0; i < 1 + r() * 3 && top > 2.4; i++) {
+      const rad = 0.3 + r() * 0.45, x = (r() - 0.5) * (w - 2.4), y = 2.2 + r() * (top - 2.2);
+      const rm = new THREE.Mesh(new THREE.CircleGeometry(rad * 1.45, 9), rim); rm.position.set(x, y, fz + 0.025); rm.rotation.z = r() * 3; rm.scale.y = 0.75 + r() * 0.4; g.add(rm);
+      const hole = new THREE.Mesh(new THREE.CircleGeometry(rad, 7), hm); hole.position.set(x + (r() - 0.5) * 0.1, y, fz + 0.04); hole.rotation.z = r() * 3; g.add(hole);
     }
   }
   // AC units on facade
@@ -881,7 +884,21 @@ export function landmark(kind, r) {
 }
 
 // ============================================================ PROP DISPATCH
+// سيارات ومركبات الشارع من مكتبة IBRA (مقدمتها +Z بالملف → نلفها لاتجاه الشارع)
+const STREET_VEH = {
+  parked: { keys: ['park_saipa', 'park_yellow', 'park_silver', 'park_blue_old', 'park_blue_ev', 'veh_saipa_taxi', 'park_jeep'], w: 4.3 },
+  stuta: { keys: ['veh_stuta'], w: 3.1 }, kiapick: { keys: ['veh_kia_pickup'], w: 4.8 }, bike: { keys: ['veh_bike'], w: 1.75 },
+  wreckcar: { keys: ['veh_wreck_car'], w: 4.3 }, wreckpick: { keys: ['veh_wreck_pickup'], w: 4.9, rotY: Math.PI },
+};
+function streetVehicle(kind, r) {
+  const d = STREET_VEH[kind], key = d.keys[Math.floor(r() * d.keys.length)];
+  const g = glbStatic(key, { w: d.w, rotY: d.rotY ?? Math.PI / 2 });
+  if (!g) return null;
+  const o = new THREE.Group(); o.add(g); if (r() < 0.5) g.rotation.y += Math.PI; // نص السيارات بالاتجاه الثاني
+  o.userData.noBake = true; return o;
+}
 export function buildIraqProp(kind, r, biome, region) {
+  if (STREET_VEH[kind]) { const v = streetVehicle(kind, r); if (v) return v; kind = kind === 'parked' ? 'taxi' : 'wreck'; }
   switch (kind) {
     case 'house': { const rural = !!biome && biome.id !== 'city' && biome.id !== 'ruins'; const h = glbHouse(r, { floors: 2, far: false, wk: rural ? 0.82 : 0.72, snow: biome && biome.id === 'ice', rural }); if (h) { h.userData.noBake = true; return h; } return iraqHouse(r, { floors: 1 + (r() < 0.3 ? 1 : 0), night: region && region.night, damaged: region && region.damaged && r() < 0.5 }); }
     case 'orange': return orangeTree(r);
@@ -905,9 +922,23 @@ export function streetNames(region) {
   return [...(region.streets || []), ...STREETS_GENERIC];
 }
 const MAIN_CITIES = ['بغداد', 'البصرة', 'الموصل', 'أربيل', 'كركوك', 'النجف', 'كربلاء', 'الحلة', 'الكوت', 'العمارة', 'الناصرية', 'الديوانية', 'السماوة', 'الرمادي', 'بعقوبة', 'تكريت', 'دهوك', 'السليمانية', 'الفلوجة', 'سامراء', 'زاخو', 'حديثة', 'القائم'];
+// إحداثيات تقريبية حتى لوحات المسافة تكون منطقية (أقرب المدن الحقيقية والمسافة بالطريق)
+const LL = { 'بغداد': [33.31, 44.36], 'البصرة': [30.51, 47.78], 'الموصل': [36.34, 43.13], 'أربيل': [36.19, 44.01], 'كركوك': [35.47, 44.39], 'النجف': [32.0, 44.33], 'كربلاء': [32.62, 44.02], 'الحلة': [32.48, 44.42], 'الكوت': [32.51, 45.82], 'العمارة': [31.84, 47.14], 'الناصرية': [31.05, 46.26], 'الديوانية': [31.99, 44.92], 'السماوة': [31.31, 45.28], 'الرمادي': [33.42, 43.3], 'بعقوبة': [33.75, 44.64], 'تكريت': [34.6, 43.68], 'دهوك': [36.87, 42.99], 'السليمانية': [35.56, 45.43], 'الفلوجة': [33.35, 43.78], 'سامراء': [34.2, 43.87], 'زاخو': [37.14, 42.68], 'حديثة': [34.14, 42.38], 'القائم': [34.37, 41.09],
+  'القرنة': [31.0, 47.43], 'الجبايش': [30.95, 46.97], 'بنجوين': [35.6, 45.95], 'الرطبة': [33.04, 40.28], 'الزبير': [30.39, 47.7], 'الفاو': [29.98, 48.47], 'خانقين': [34.35, 45.38], 'سنجار': [36.32, 41.87], 'تلعفر': [36.37, 42.45], 'بيجي': [34.93, 43.49], 'هيت': [33.64, 42.83], 'المسيب': [32.78, 44.29], 'الصويرة': [32.93, 44.78], 'أبو الخصيب': [30.45, 48.0], 'شط العرب': [30.55, 47.85], 'المجر الكبير': [31.58, 47.17], 'قلعة صالح': [31.51, 47.27], 'سوق الشيوخ': [30.89, 46.47], 'الرميثة': [31.53, 45.2], 'المقدادية': [33.98, 44.94], 'شقلاوة': [36.4, 44.32], 'سوران': [36.65, 44.55], 'الحويجة': [35.32, 43.77], 'الشرقاط': [35.51, 43.23] };
+const GOV_CAP = { 'بغداد': 'بغداد', 'البصرة': 'البصرة', 'نينوى': 'الموصل', 'أربيل': 'أربيل', 'كركوك': 'كركوك', 'النجف': 'النجف', 'كربلاء': 'كربلاء', 'بابل': 'الحلة', 'واسط': 'الكوت', 'ميسان': 'العمارة', 'ذي قار': 'الناصرية', 'القادسية': 'الديوانية', 'المثنى': 'السماوة', 'الأنبار': 'الرمادي', 'ديالى': 'بعقوبة', 'صلاح الدين': 'تكريت', 'دهوك': 'دهوك', 'السليمانية': 'السليمانية' };
+const KEYS_BY_LEN = Object.keys(LL).sort((p, q) => q.length - p.length);
+function regionLL(region) {
+  const k = KEYS_BY_LEN.find((c) => region.name.includes(c));
+  return { key: k || null, ll: LL[k] || LL[GOV_CAP[region.gov]] || LL['بغداد'] };
+}
+const kmBetween = (a, b) => { const R = 6371, t = Math.PI / 180, dl = (b[0] - a[0]) * t, dg = (b[1] - a[1]) * t; const h = Math.sin(dl / 2) ** 2 + Math.cos(a[0] * t) * Math.cos(b[0] * t) * Math.sin(dg / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
 export function roadSignLines(region, r) {
-  const others = MAIN_CITIES.filter(c => !region.name.includes(c) && c !== region.gov).map(c => [c]);
-  const a = pick(r, others), b = pick(r, others);
-  return [region.generated ? region.name : region.name.split(' – ')[0], `${a[0]} ${20 + Math.floor(r() * 180)} كم`, `${b[0]} ${40 + Math.floor(r() * 300)} كم`];
+  const here = regionLL(region);
+  // أقرب المدن الرئيسية (غير مدينتنا)، والطريق أطول من الخط المستقيم بحدود 25%
+  const near = MAIN_CITIES.filter((c) => c !== here.key && !region.name.includes(c))
+    .map((c) => [c, Math.max(3, Math.round(kmBetween(here.ll, LL[c]) * 1.25))]).sort((p, q) => p[1] - q[1]);
+  const pool = near.slice(0, 4); const i = Math.floor(r() * 2); let j = 2 + Math.floor(r() * 2); if (j >= pool.length) j = pool.length - 1;
+  const [a, b] = [pool[i], pool[j]].sort((p, q) => p[1] - q[1]);
+  return [region.generated ? region.name : region.name.split(' – ')[0], `${a[0]} ${a[1]} كم`, `${b[0]} ${b[1]} كم`];
 }
 export { pick };

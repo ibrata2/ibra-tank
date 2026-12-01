@@ -83,7 +83,8 @@ export function createAdventure(ctx) {
   box(3,1,.3,'#aa9d82',0,by+3.5,1.5,building);
   box(15,.25,13,'#796e5b',2,by+4.1,-5,building);
   box(2.5,.8,1,'#6b4e32',1,by+.4,-7,building);
-  sign('مقر العمليات المشتركة',12,2,2,by+5,-16.3);
+  sign('مقر العمليات المشتركة',12,2,2,by+5.05,-16.3);
+  for(const px of [-3,7]) box(.18,1.1,.18,'#5b5e5a',px,by+4.55,1.4,building); // ركائز اللوحة فوق السطح
   pad(A.firstPad, -14); pad(A.secondPad,-14); pad(A.tankSwap,-14);
   decoy.root.position.set(A.firstPad, surface(A.firstPad)+1.7,-14);
   heli.root.position.set(A.secondPad, surface(A.secondPad)+1.7,-14);
@@ -156,14 +157,14 @@ export function createAdventure(ctx) {
   const endFlag=iraqFlagPole(10);endFlag.root.position.set(A.finish+28,surface(A.finish),-7);group.add(endFlag.root);flags.push(endFlag);
 
   const panel=document.createElement('div');panel.id='adventure-story';panel.innerHTML='<span id="story-chapter"></span><strong id="story-title"></strong><span id="story-controls"></span>';document.body.append(panel);
-  const ending=document.createElement('div');ending.id='adventure-ending';ending.className='screen';ending.innerHTML='<div class="dialog"><h2>وصلت للمعسكر — عاش العراق</h2><p>إذا هالتحديث عجبكم، كتبولنه تعليق بالتليكرام</p><div class="actions"><a class="btn primary" href="https://t.me/ibraprogram">اكتب تعليقك بالتليكرام</a><button class="btn" id="story-return">رجوع للقائمة</button></div></div>';document.body.append(ending);
+  const ending=document.createElement('div');ending.id='adventure-ending';ending.className='screen';ending.innerHTML='<div class="dialog"><h2>وصلت للمعسكر — عاش العراق</h2><p>إذا هالتحديث عجبكم، كتبولنه تعليق بالتليكرام</p><div class="actions"><a class="btn primary" href="https://t.me/ibraprogram">اكتب تعليقك بالتليكرام</a><a class="btn game-page" href="https://ibraprogram.netlify.app/app/ibra-tank">صفحة اللعبة بموقعي</a><button class="btn" id="story-return">رجوع للقائمة</button></div></div>';document.body.append(ending);
   const external=e=>{e.preventDefault();const u=e.currentTarget.href;if(window.ibra)window.ibra.open(u);else if(window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform())location.href=u;else window.open(u,'_blank','noopener');};
-  ending.querySelector('a').addEventListener('click',external);ending.querySelector('button').onclick=()=>ctx.exit();
+  ending.querySelectorAll('a').forEach(a=>a.addEventListener('click',external));ending.querySelector('button').onclick=()=>ctx.exit();
   function objective() {
     const c=chapter(), active=!!c.to;
     document.getElementById('story-chapter').textContent=`عملية الرافدين · فصل ${index+1} / ${CHAPTERS.length}`;
     document.getElementById('story-title').textContent=c.title;
-    document.getElementById('story-controls').textContent=active?(document.body.classList.contains('touch')?'◀ ▶ حركة · ▲ ▼ تصويب · زر «رمي» للإطلاق'+(c.vehicle==='heli'?' · ⤒ ⤓ ارتفاع ونزول':''):'A/D أو ←/→ حركة · W/S أو ↑/↓ تصويب · كليك أيسر أو Space إطلاق'+(c.vehicle==='heli'?' · R/F ارتفاع وانخفاض':'')):c.id==='ending'?'وصلت للمعسكر — اكتب رأيك بالتليكرام':'مشهد قصصي — تابع حركة الجندي';
+    document.getElementById('story-controls').textContent=active?(document.body.classList.contains('touch')?'◀ ▶ حركة · ▲ ▼ تصويب · زر «رمي» للإطلاق'+(c.vehicle==='heli'?' · ⤒ ⤓ ارتفاع ونزول':''):'A/D أو ←/→ حركة · W/S أو ↑/↓ تصويب · كليك أيسر أو Space إطلاق'+(c.vehicle==='heli'?' · R/F ارتفاع وانخفاض':'')):c.brief||(c.id==='ending'?'وصلت للمعسكر — اكتب رأيك بالتليكرام':'مشهد قصصي — تابع حركة الجندي');
     document.getElementById('obj').textContent=active?`${c.title} · الأعداء ${Math.min(chapterKills(),c.kills)}/${c.kills}${c.fuel!==undefined&&!fuels[c.fuel].exploded?' · صوب على الوقود وأطلق':''}`:c.title;
     document.getElementById('obj-count').textContent=`${index+1} / ${CHAPTERS.length}`;
     document.getElementById('passengers').textContent=shipActive?'السفينة العراقية تؤمن العبور':allyHeliActive?'إسناد جوي صديق':allyTankActive?'زهراء ونور — دبابة الإسناد':' '; 
