@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { glbVehicle } from './glb.js';
+import { glbVehicle, glbStatic } from './glb.js';
 import { glbNature, palmCrown } from './trees.js';
 import { camoTexture, plainTexture, treadTexture, wheelTexture, wallTexture, crateTexture, flagTexture, rng, iraqFlagTexture } from './textures.js';
 
@@ -577,6 +577,8 @@ export function buildProp(kind, r, biome) {
       tur.position.set(2 + r() * 2, 0.4, 1.8); tur.rotation.set(0.3, r() * 2, 0.8); g.add(tur);
       const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 4, 8), burnt); bar.rotation.z = 1.2; bar.position.set(3.8, 1.2, 2); g.add(bar);
     }
+  } else if (kind === 'sandbags' && glbStatic('st_sandbags')) { // أكياس رمل حقيقية (GLB)
+    const sb = glbStatic('st_sandbags', { w: 4.2 }); if (r() < 0.5) sb.scale.x = -1; g.add(sb); g.userData.noBake = true;
   } else if (kind === 'sandbags') {
     const sm = mat('sandbag', () => std('#b39b70', 0.95, 0));
     for (let row = 0; row < 3; row++) for (let i = 0; i < 5 - row; i++) {
@@ -589,6 +591,8 @@ export function buildProp(kind, r, biome) {
       const t = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.02, 4, 16), wm); t.rotation.y = Math.PI / 2; t.position.set(i * 0.7, 0.5, 0); g.add(t);
     }
     for (let i = 0; i < 2; i++) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.2, 0.08), mat('trunk', () => std('#4e3a26', 0.95, 0))); p.position.set(i * 2.8, 0.6, 0); g.add(p); }
+  } else if (kind === 'pole' && glbStatic('st_pole')) {
+    const pl = glbStatic('st_pole', { h: 8.6, rotY: r() * Math.PI }); pl.rotation.z = (r() - 0.5) * 0.12; g.add(pl); g.userData.noBake = true;
   } else if (kind === 'pole') {
     const pm = mat('pole', () => std('#5a4a38', 0.9, 0));
     const p = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 8, 6), pm); p.position.y = 4; p.rotation.z = (r() - 0.5) * 0.3; g.add(p);

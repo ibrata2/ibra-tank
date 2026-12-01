@@ -190,7 +190,7 @@ export function createAdventure(ctx) {
     if(c.id==='return-tank'){lastReason='air-route-complete';tank.root.visible=true;tank.root.position.set(A.tankSwap+18,surface(A.tankSwap+18),-14);heroPos.set(P.x,surface(P.x),-12);}
     if(c.id==='tank-support'){heliRunning=false;P.x=A.tankSwap+18;P.y=surface(P.x);P.z=-14;}
     if(c.id==='air-support'){departingTank=true;allyHeliActive=true;airAlly.root.visible=true;airAlly.root.position.set(P.x-40,surface(P.x)+24,-5);}
-    if(c.id==='bridge'){shipActive=true;departingHeli=true;ship.root.visible=true;ship.root.position.set(A.bridgeStart+8,world.waterY-.55,-19);}
+    if(c.id==='bridge'){shipActive=true;departingHeli=true;ship.root.visible=true;ship.root.scale.setScalar(1.7);ship.root.position.set(clamp(P.x+16,A.bridgeStart+14,A.bridgeEnd-14),world.waterY-.55,-25);} // السفينة أكبر وقدام الدبابة على الجهة الثانية من الجسر — واضحة وما تغطي المعركة
     if(c.id==='ending'){G.ceasefire=true;complete=true;P.vx=0;P.y=surface(P.x);ctx.setTankUI(false);}
     const body=c.vehicle==='heli'?heli.body:c.vehicle==='car'?car.body:c.vehicle==='bike'?playerBike.body:tank.body;
     if(['tank','car','bike','heli'].includes(c.vehicle))for(const f of G.friends.filter(f=>f.state==='ride'))body.add(f.m.root);
@@ -374,7 +374,7 @@ export function createAdventure(ctx) {
       if(departingHeli&&airAlly.root.position.x>P.x+110){allyHeliActive=false;airAlly.root.visible=false;}
     }
     if(shipActive){
-      ship.root.position.x=lerp(ship.root.position.x,clamp(P.x+8,A.bridgeStart+12,A.bridgeEnd-12),dt*.6);
+      ship.root.position.x=lerp(ship.root.position.x,clamp(P.x+16,A.bridgeStart+14,A.bridgeEnd-14),dt*1.4);
       ship.root.position.y=world.waterY-.55+Math.sin(G.t)*.08;ship.root.userData.radar.rotation.y+=dt*3;
       shipCd=friendlyFire(ship,shipCd,dt,'shell',110);
       if(chapter().id==='camp'&&P.x>A.bridgeEnd+50){shipActive=false;ctx.toast('السفينة تبقى لحماية الجسر — الطريق إلى المعسكر آمن','ok');}

@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { canvasTex, rng } from './textures.js';
 import { buildProp, buildFlag, mat } from './models.js';
-import { glbVehicle, GLB, splitGLB } from './glb.js';
+import { glbVehicle, GLB, splitGLB, texSampler, glbStatic } from './glb.js';
 import { windMat, glbNature } from './trees.js';
 
 const std = (color, rough = 0.85, metal = 0.05, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
@@ -412,8 +412,30 @@ export function iraqHouse(r, o = {}) {
   return shadow(g);
 }
 
+// مولدة الحي: دخان من الشكمان وارتجاف خفيف وهي شغالة
+let genTop = null;
+export function generator(r) {
+  const g = glbStatic('st_generator', { w: 3.3 }); if (!g) return null;
+  if (!genTop) { // فتحة الشكمان = أعلى نقطة بالمجسم
+    const pos = g.children[0].geometry.attributes.position, bb = g.userData.bb; let mx = -1e9; for (let i = 0; i < pos.count; i++) mx = Math.max(mx, pos.getY(i));
+    let sx = 0, sz = 0, n = 0; for (let i = 0; i < pos.count; i++) if (pos.getY(i) > mx - 0.01) { sx += pos.getX(i); sz += pos.getZ(i); n++; }
+    genTop = [sx / n - (bb.min.x + bb.max.x) / 2, mx - bb.min.y, sz / n - (bb.min.z + bb.max.z) / 2];
+  }
+  const S = g.userData.S; g.userData.smoke = new THREE.Vector3(genTop[0] * S, genTop[1] * S + 0.1, genTop[2] * S);
+  const me = g.children[0], y0 = me.position.y, ph = r() * 9;
+  g.userData.update = (t) => { me.position.y = y0 + Math.sin(t * 55 + ph) * 0.006; };
+  g.userData.noBake = true;
+  return g;
+}
+
 export function tWalls(n = 5) {
   const g = new THREE.Group();
+  if (GLB.st_twall) { // صبّات كونكريت حقيقية (GLB) — نفس الطول الكلي تقريباً
+    const one = glbStatic('st_twall', { h: 3.6, rotY: Math.PI / 2 }); const W = one.userData.size.x;
+    const k = Math.max(1, Math.round(n * 1.55 / (W + 0.05)));
+    for (let i = 0; i < k; i++) { const w = i ? glbStatic('st_twall', { h: 3.6, rotY: Math.PI / 2 }) : one; w.position.x = i * (W + 0.05) + W / 2 - 0.75; w.rotation.y = (Math.random() - 0.5) * 0.04; g.add(w); }
+    return shadow(g);
+  }
   const m = mat('concrete', () => std('#b7b2a6', 0.95, 0));
   for (let i = 0; i < n; i++) {
     const wall = new THREE.Mesh(new THREE.BoxGeometry(1.5, 3.6, 0.3), m); wall.position.set(i * 1.55, 1.8, 0); g.add(wall);
@@ -425,8 +447,9 @@ export function tWalls(n = 5) {
 export function cableSpan(len, r) {
   const g = new THREE.Group();
   const pm = mat('cpole', () => std('#6a6a66', 0.7, 0.5));
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 8, 6), pm); pole.position.y = 4; g.add(pole);
-  const arm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 1.6), pm); arm.position.y = 7.6; g.add(arm);
+  let pole = glbStatic('st_pole', { h: 8.6, rotY: (r() - 0.5) * 0.5 }); // عمود كهرباء حقيقي بأسلاكه المتشابكة
+  if (pole) g.add(pole);
+  else { pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 8, 6), pm); pole.position.y = 4; g.add(pole); const arm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 1.6), pm); arm.position.y = 7.6; g.add(arm); }
   const wm = mat('wire', () => new THREE.MeshBasicMaterial({ color: '#141414' }));
   const n = 5 + Math.floor(r() * 6); // مولدات الحي: أسلاك متشابكة
   for (let i = 0; i < n; i++) {
@@ -435,7 +458,7 @@ export function cableSpan(len, r) {
     const c = new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, y0, z0), new THREE.Vector3(len / 2, (y0 + y1) / 2 - sag * 2, (z0 + z1) / 2 + (r() - 0.5)), new THREE.Vector3(len, y1, z1));
     g.add(new THREE.Mesh(new THREE.TubeGeometry(c, 14, 0.025, 3), wm));
   }
-  pole.castShadow = true;
+  pole.traverse(o => { if (o.isMesh) o.castShadow = true; });
   return g;
 }
 
@@ -627,7 +650,49 @@ export function boat(r) { // مشحوف
   return shadow(g);
 }
 
+// مضخة النفط (GLB): الذراع الأصفر والرأس يهتزون حول المحور، العجلات الموازنة تدور، الذراعين الجانبيين وقضيب البئر يتحركون وياهم
+const PJ = { s: 8.4, pivot: [0.12, 0.47], rear: -0.135, head: 0.4, crank: null };
+let pjParts = null;
+function pumpjackGLB() {
+  if (!pjParts) {
+    const smp = texSampler((() => { let m = null; GLB.oil_pump.traverse((o) => { if (o.isMesh && !m) m = o.material; }); return m; })());
+    const yel = (u, v) => { if (!smp) return false; const [r, g, b] = smp(u, v); return r > 0.45 && g > 0.3 && b < 0.35 && r - b > 0.3 && g > r * 0.55; };
+    const sp = splitGLB(GLB.oil_pump, (x, y, z, bb, ed, u, v) => {
+      const az = Math.abs(z);
+      if (x > 0.37 && x < 0.43 && y > 0.15 && y < 0.37 && az < 0.035) return 'rod';
+      if (az < 0.05 && ((x > 0.29 && y > 0.3) || (y > 0.44 && x > -0.17 && x < 0.29 && yel(u, v)))) return 'beam';
+      if (x > -0.17 && x < -0.1 && y > 0.43 && y < 0.52 && yel(u, v)) return 'beam'; // العارضة الخلفية
+      if (yel(u, v) && x > -0.21 && x < -0.08 && y > 0.27 && y < 0.45 && az > 0.06) return 'pitman';
+      if (yel(u, v) && x > -0.21 && x < 0.01 && y < 0.33 && az > 0.06) return 'crank';
+      return 'body';
+    });
+    if (!sp) return null;
+    let c = null; // مركز عجلة الموازنة
+    if (sp.parts.crank) { sp.parts.crank.computeBoundingBox(); const b = sp.parts.crank.boundingBox; c = [(b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2]; }
+    pjParts = { sp, c };
+  }
+  const { sp, c } = pjParts, m = sp.material, S = PJ.s, P = sp.parts;
+  const g = new THREE.Group();
+  const mk = (geo, parent, ox, oy) => { const me = new THREE.Mesh(geo, m); me.scale.setScalar(S); me.position.set(-ox * S, -oy * S, 0); me.userData.keep = true; parent.add(me); return me; };
+  const off = new THREE.Group(); off.position.x = -0.02 * S; g.add(off); // نوسّط القاعدة
+  mk(P.body, off, 0, 0);
+  const pv = new THREE.Group(); pv.position.set(PJ.pivot[0] * S, PJ.pivot[1] * S, 0); off.add(pv);
+  if (P.beam) mk(P.beam, pv, PJ.pivot[0], PJ.pivot[1]);
+  const rod = new THREE.Group(); off.add(rod); if (P.rod) mk(P.rod, rod, 0, 0);
+  const pit = new THREE.Group(); off.add(pit); if (P.pitman) mk(P.pitman, pit, 0, 0);
+  const cr = new THREE.Group(); if (c) { cr.position.set(c[0] * S, c[1] * S, 0); off.add(cr); if (P.crank) mk(P.crank, cr, c[0], c[1]); }
+  const Lr = (PJ.pivot[0] - PJ.rear) * S, Lh = (PJ.head - PJ.pivot[0]) * S, ph = Math.random() * 6, A = 0.2;
+  g.userData.update = (t) => {
+    const a = t * 1.25 + ph, th = Math.sin(a) * A;
+    pv.rotation.z = th;
+    rod.position.y = Math.sin(th) * Lh;
+    pit.position.y = -Math.sin(th) * Lr;
+    cr.rotation.z = -a;
+  };
+  return shadow(g);
+}
 export function pumpjack() {
+  if (GLB.oil_pump) { const pj = pumpjackGLB(); if (pj) return pj; }
   const g = new THREE.Group();
   const steel = mat('pjsteel', () => std('#2a3a55', 0.5, 0.6));
   const yel = mat('pjyellow', () => std('#e8b923', 0.5, 0.4));
@@ -665,7 +730,24 @@ export function flareStack() { // شعلة غاز
   shadow(g); fl.castShadow = false;
   return g;
 }
+// خزان النفط + برج الشعلة (GLB) — شعلة غاز حقيقية تطلع من راس البرج
+const OT = { s: 21, top: [0.301, 0.772, 0.087] };
+let otParts = null;
 export function oilTank() {
+  if (GLB.oil_tank) {
+    if (!otParts) { const sp = splitGLB(GLB.oil_tank, () => 'all'); sp.parts.all.computeBoundingBox(); otParts = { geom: sp.parts.all, material: sp.material, bb: sp.parts.all.boundingBox }; }
+    const { geom, material, bb } = otParts, S = OT.s, cx = (bb.min.x + bb.max.x) / 2, cz = (bb.min.z + bb.max.z) / 2;
+    const g = new THREE.Group();
+    const me = new THREE.Mesh(geom, material); me.scale.setScalar(S); me.position.set(-cx * S, -bb.min.y * S, -cz * S); me.userData.keep = true; g.add(me);
+    const fl = new THREE.Sprite(new THREE.SpriteMaterial({ map: fireTex(), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+    const fy = (OT.top[1] - bb.min.y) * S + 1.6;
+    fl.position.set((OT.top[0] - cx) * S, fy, (OT.top[2] - cz) * S); fl.scale.set(2.6, 4.6, 1); g.add(fl);
+    const off = Math.random() * 10;
+    g.userData.update = (t) => { const k = 1 + Math.sin(t * 13 + off) * 0.12 + Math.sin(t * 7.3 + off) * 0.1; fl.scale.set(2.6 * k, 4.8 * k, 1); fl.position.y = fy + (k - 1) * 2; };
+    g.userData.noBake = true;
+    shadow(g); fl.castShadow = false;
+    return g;
+  }
   const g = new THREE.Group();
   const t = new THREE.Mesh(new THREE.CylinderGeometry(6, 6, 9, 28), mat('oiltank', () => std('#e8e6df', 0.6, 0.3))); t.position.y = 4.5; g.add(t);
   const band = new THREE.Mesh(new THREE.CylinderGeometry(6.05, 6.05, 1, 28), mat('pjred', () => std('#c62828', 0.6, 0.3))); band.position.y = 6.5; g.add(band);
@@ -683,6 +765,7 @@ const LANDMARK_GLB = {
   citadel: { key: 'lm_citadel', w: 140 }, // قلعة أربيل: التل والسور والبيوت كلها بالمجسم — الحجم حسب العرض
   tower: { key: 'lm_tower', h: 150 }, // برج بغداد
   freedom: { key: 'lm_freedom', w: 50 }, // نصب الحرية
+  dalal: { key: 'lm_dalal', w: 56, sink: 2.5 }, // جسر دلال — الركائز تنزل شوية تحت المي
 };
 const lmParts = {};
 function glbLandmark(kind) {
@@ -692,7 +775,7 @@ function glbLandmark(kind) {
   const bb = P.bb, S = C.w ? C.w / (bb.max.x - bb.min.x) : C.h / (bb.max.y - bb.min.y);
   const g = new THREE.Group();
   const me = new THREE.Mesh(P.geom, P.material); me.scale.setScalar(S);
-  me.position.set(-(bb.min.x + bb.max.x) / 2 * S, -bb.min.y * S, -(bb.min.z + bb.max.z) / 2 * S); me.userData.keep = true; g.add(me);
+  me.position.set(-(bb.min.x + bb.max.x) / 2 * S, -bb.min.y * S - (C.sink || 0), -(bb.min.z + bb.max.z) / 2 * S); me.userData.keep = true; g.add(me);
   if (C.walls) { // سور بابل يكمل على الجانبين من حافة المجسم
     const half = (bb.max.x - bb.min.x) / 2 * S, wall = mat('babwall', () => { const t = oldBrickTex('#c4a46e'); t.repeat.set(10, 2); return std(0xffffff, 0.95, 0, { map: t }); });
     for (const sgn of [-1, 1]) {
@@ -808,6 +891,7 @@ export function buildIraqProp(kind, r, biome, region) {
     case 'taxi': return taxi(r);
     case 'kia': return kiaBus(r);
     case 'twall': return tWalls(3 + Math.floor(r() * 4));
+    case 'generator': { const gn = generator(r); if (gn) return gn; return buildProp('barrels', r, biome); }
     case 'pump': return pumpjack();
     case 'flare': return flareStack();
     case 'oiltank': return oilTank();

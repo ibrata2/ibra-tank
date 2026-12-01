@@ -312,6 +312,7 @@ export class World {
         if (lastPole === null || x - lastPole > 18 + r() * 10) {
           const len = 20;
           const c = cableSpan(len, r); add(c, x, -3.4); lastPole = x;
+          if (r() < 0.35) { const gn = buildIraqProp('generator', r, biome, region); gn.rotation.y = (r() - 0.5) * 0.2; add(gn, x + 2.6, -3.7); } // مولدة الحي
         }
         if (r() < 0.1) { const s = streetSign(names[si++ % names.length]); add(s, x, -2.9); }
       }
