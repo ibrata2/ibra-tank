@@ -680,13 +680,16 @@ const LANDMARK_GLB = {
   malwiya: { key: 'lm_malwiya', h: 57 },
   hadba: { key: 'lm_hadba', h: 50, rotY: -Math.PI / 2 },
   ishtar: { key: 'lm_ishtar', h: 27, walls: true },
+  citadel: { key: 'lm_citadel', w: 140 }, // قلعة أربيل: التل والسور والبيوت كلها بالمجسم — الحجم حسب العرض
+  tower: { key: 'lm_tower', h: 150 }, // برج بغداد
+  freedom: { key: 'lm_freedom', w: 50 }, // نصب الحرية
 };
 const lmParts = {};
 function glbLandmark(kind) {
   const C = LANDMARK_GLB[kind]; if (!C || !GLB[C.key]) return null;
   let P = lmParts[kind];
   if (!P) { const sp = splitGLB(GLB[C.key], () => 'all', C.rotY || 0); if (!sp) return null; sp.parts.all.computeBoundingBox(); P = lmParts[kind] = { geom: sp.parts.all, material: sp.material, bb: sp.parts.all.boundingBox }; }
-  const bb = P.bb, S = C.h / (bb.max.y - bb.min.y);
+  const bb = P.bb, S = C.w ? C.w / (bb.max.x - bb.min.x) : C.h / (bb.max.y - bb.min.y);
   const g = new THREE.Group();
   const me = new THREE.Mesh(P.geom, P.material); me.scale.setScalar(S);
   me.position.set(-(bb.min.x + bb.max.x) / 2 * S, -bb.min.y * S, -(bb.min.z + bb.max.z) / 2 * S); me.userData.keep = true; g.add(me);
