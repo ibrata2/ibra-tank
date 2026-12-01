@@ -1,8 +1,14 @@
 import * as THREE from 'three';
 import { skyTexture, skylineTexture, rng } from './textures.js';
 import { bake } from './models_hd.js';
-import { groundMaps, GROUND_KIND, waterNormal } from './look.js';
+import { groundMaps, GROUND_KIND, waterMaterial, worldUV, shoreStrip, photoTex, WATER_T } from './look.js';
 import { regionForLevel, buildIraqProp, iraqHouse, landmark, cableSpan, streetSign, billboard, checkpoint, tWalls, taxi, kiaBus, reeds, mudhif, boat, pumpjack, flareStack, oilTank, iraqFlagPole, SHOPS, SLOGANS, streetNames, roadSignLines, pick as pickOne } from './iraq.js';
+
+// أي صورة أرض لكل بيئة (والجنوب الجاف طين متشقق بدل الرمل)
+export function groundPhoto(id, region) {
+  if (id === 'desert' && region && /الناصرية|السماوة/.test(region.name || '')) return 'cracked';
+  return { desert: 'sand', palms: 'grass', countryside: 'grass', marsh: 'cracked', city: 'asphalt', ruins: 'rubble', mountains: 'rock', ice: 'snow' }[id] || 'sand';
+}
 
 export const BIOMES = {
   desert: {
@@ -184,7 +190,9 @@ export class World {
       if (Math.abs(z) < 2.6) tmp.lerp(track, 0.45 * (1 - Math.abs(z) / 2.6) + 0.15);
       if (y > 3 && biome.id !== 'ice') tmp.lerp(cols[3], Math.min(0.5, (y - 3) * 0.08));
       if (this.water && y < this.waterY + 0.6) tmp.lerp(new THREE.Color('#4a4430'), 0.55);
-      colors[i * 3] = tmp.r; colors[i * 3 + 1] = tmp.g; colors[i * 3 + 2] = tmp.b;
+      // الصورة الحقيقية تحمل اللون — ألوان البيئة تصير تدرّج خفيف فوقها (نسبة للّون الأساسي)
+      const b0 = cols[0], mixK = 0.55;
+      colors[i * 3] = 1 + (tmp.r / Math.max(0.05, b0.r) - 1) * mixK; colors[i * 3 + 1] = 1 + (tmp.g / Math.max(0.05, b0.g) - 1) * mixK; colors[i * 3 + 2] = 1 + (tmp.b / Math.max(0.05, b0.b) - 1) * mixK;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
@@ -193,8 +201,10 @@ export class World {
     const gk = GROUND_KIND[biome.id] || 'sand', lite = this.detail === 'lite', maps = groundMaps(gk, lite ? 256 : 512);
     const rep = new THREE.Vector2((x1 - x0) / 9, (z1 - z0) / 9);
     const gm = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: gk === 'snow' ? 0.62 : gk === 'gravel' ? 0.86 : 0.94, metalness: 0 });
-    if (lite) { maps.map.repeat.copy(rep); gm.map = maps.map; }
-    else { maps.normalMap.repeat.copy(rep); gm.normalMap = maps.normalMap; gm.normalScale = new THREE.Vector2(1, 1); gm.color.setScalar(0.56); } // 0.56: يعوض التظليل اللي ياخذه البروز
+    // صورة أرض حقيقية لكل بيئة (رمل، طين متشقق، إسفلت، أنقاض، عشب، صخر، ثلج) — تتكرر كل 7 متر
+    const photo = photoTex('ground_' + groundPhoto(biome.id, region));
+    photo.repeat.set((x1 - x0) / 7, (z1 - z0) / 7); gm.map = photo;
+    if (!lite) { maps.normalMap.repeat.copy(rep); gm.normalMap = maps.normalMap; gm.normalScale = new THREE.Vector2(0.55, 0.55); gm.color.setScalar(0.9); } // بروز خفيف فوق الصورة يتفاعل ويه الشمس
     gm.envMapIntensity = gk === 'snow' ? 0.9 : 0.55;
     const ground = new THREE.Mesh(geo, gm);
     ground.receiveShadow = true;
@@ -215,32 +225,42 @@ export class World {
       this.group.add(m);
     });
 
-    // --- water (دجلة والفرات / الأهوار)
+    // --- water (دجلة والفرات / الأهوار / البحر) — صور نسيج حقيقية + موج بطبقتين + رغوة وطين على الجرف
+    this.waterMats = []; this.shores = [];
+    const night = !!time.night;
     if (this.water) {
-      const wm = this.makeWater(time.night ? '#122438' : this.water === 'marsh' ? '#3f7d72' : '#2f7592', 0.9);
+      const wm = this.makeWater(this.water, 0.9);
       const bands = this.water === 'river' ? [[-36, -10]] : [[-150, -4.6], [4.6, z1]];
       for (const [za, zb] of bands) {
         const wg = new THREE.PlaneGeometry(x1 - x0, zb - za); wg.rotateX(-Math.PI / 2);
-        const water = new THREE.Mesh(wg, wm); water.position.set((x0 + x1) / 2, this.waterY, (za + zb) / 2); water.receiveShadow = true;
+        const cx = (x0 + x1) / 2, cz = (za + zb) / 2; worldUV(wg, cx, cz, this.water === 'marsh' ? 14 : 22);
+        const water = new THREE.Mesh(wg, wm); water.position.set(cx, this.waterY, cz); water.receiveShadow = true;
         this.group.add(water);
       }
-      this.waterMat = wm;
+      // خطوط الجرف: نلگى وين الأرض تنزل تحت المي لكل x
+      const lines = this.water === 'river' ? [[-9, -22, -1], [-38, -24, 1]] : [[-3.5, -14, -1], [3.5, 14, 1]];
+      for (const [zf, zt, s] of lines) this.addShore(x0, x1, zf, zt, s);
     }
 
     if (this.cross) {
       const [a, b] = this.cross;
-      const wm2 = this.makeWater(time.night ? '#122438' : '#2f7592', 0.92);
+      const wm2 = this.makeWater(this.sea ? 'sea' : 'river', 0.92);
       const wg = new THREE.PlaneGeometry(b - a + 16, z1 - z0, Math.min(260, Math.ceil((b - a) / 4)), 32); wg.rotateX(-Math.PI / 2);
-      const water = new THREE.Mesh(wg, wm2); water.position.set((a + b) / 2, this.waterY, (z0 + z1) / 2); water.receiveShadow = true; this.group.add(water);
-      this.waterMat = wm2;
+      const cx = (a + b) / 2, cz = (z0 + z1) / 2; worldUV(wg, cx, cz, this.sea ? 26 : 22);
+      const water = new THREE.Mesh(wg, wm2); water.position.set(cx, this.waterY, cz); water.receiveShadow = true; this.group.add(water);
       const points = wg.attributes.position;
-      this.animated.push(t => {
+      const amp = this.sea ? 1.6 : 1;
+      this.animated.push((t, camX) => {
+        // الموج الكبير (يرفع ويخفض السطح) — بس القريب من الكاميرا يتحسب
         for (let i = 0; i < points.count; i++) {
-          const x = points.getX(i), z = points.getZ(i);
-          points.setY(i, Math.sin(x * 0.16 + t * 1.7) * 0.09 + Math.sin(z * 0.35 + x * 0.08 - t) * 0.055);
+          const x = points.getX(i) + cx; if (Math.abs(x - camX) > 90) continue;
+          const z = points.getZ(i);
+          points.setY(i, amp * (Math.sin(x * 0.16 + t * 1.7) * 0.09 + Math.sin(z * 0.35 + x * 0.08 - t) * 0.055 + Math.sin(x * 0.05 - z * 0.04 + t * 0.6) * 0.06));
         }
         points.needsUpdate = true; wg.computeVertexNormals();
       });
+      // جرفين النهر (بداية ونهاية العبور) — البحر ما بيه جرف
+      if (!this.sea) for (const [xf, xt, s] of [[a - 8, a + 6, 1], [b + 8, b - 6, -1]]) this.addShoreX(z0 + 30, z1 - 30, xf, xt, s);
     }
 
     // --- props
@@ -411,18 +431,53 @@ export class World {
     this.weather = { points: pts, kind, N };
   }
 
-  // مي يعكس السما: سطح ناعم شبه معدني + موج متحرك
-  makeWater(color, opacity) {
-    const n = waterNormal();
-    n.repeat.set(26, 9);
-    const c = new THREE.Color(color);
-    // لون المي نفسه يبقى واضح (إشعاع خفيف) حتى تحت ضوء الغروب، والانعكاس فوقه
-    return new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.38, roughness: 0.16, metalness: 0.06, transparent: true, opacity, normalMap: n, normalScale: new THREE.Vector2(0.3, 0.3), envMapIntensity: 0.42 });
+  // مي بصور حقيقية (نهر / أهوار / بحر) — يعكس السما ولونه يتبع الوقت
+  makeWater(kind, opacity) {
+    const m = waterMaterial(kind, !!this.time?.night, opacity);
+    this.waterMats.push(m); this.waterMat = m;
+    return m;
+  }
+  // رغوة جهة المي + طين مبلول جهة اليابسة، على طول خط الجرف (الجرف يمشي ويه x)
+  addShore(x0, x1, zFrom, zTo, side) {
+    const pts = [], wy = this.waterY;
+    for (let x = x0; x <= x1; x += 2) {
+      let z = null; const st = zTo > zFrom ? 0.25 : -0.25;
+      for (let q = zFrom; st > 0 ? q <= zTo : q >= zTo; q += st) if (this.groundY(x, q) < wy) { z = q; break; }
+      if (z === null) { if (pts.length) { this.shoreMeshes(pts, side, false); pts.length = 0; } continue; }
+      pts.push([x, z]);
+    }
+    if (pts.length) this.shoreMeshes(pts, side, false);
+  }
+  // نفس الشي بس الجرف يمشي ويه z (عبور النهر)
+  addShoreX(z0, z1, xFrom, xTo, side) {
+    const pts = [], wy = this.waterY;
+    for (let z = z0; z <= z1; z += 2) {
+      let x = null; const st = xTo > xFrom ? 0.25 : -0.25;
+      for (let q = xFrom; st > 0 ? q <= xTo : q >= xTo; q += st) if (this.groundY(q, z) < wy) { x = q; break; }
+      if (x !== null) pts.push([x, z]);
+    }
+    if (pts.length) this.shoreMeshes(pts, side, true);
+  }
+  // side: اتجاه اليابسة (+1/-1) على المحور العمودي على الجرف
+  shoreMeshes(raw, side, alongZ) {
+    if (raw.length < 2) return;
+    const wy = this.waterY, lite = this.detail === 'lite';
+    const land = raw.map(([x, z]) => alongZ ? [x, z, side, 0] : [x, z, 0, side]);
+    const sea = raw.map(([x, z]) => alongZ ? [x + side * 0.4, z, -side, 0] : [x, z + side * 0.4, 0, -side]);
+    const mud = shoreStrip(land, 3.2, lite ? 3 : 4, (x, z) => this.groundY(x, z) + 0.06, photoTex('shore_mud'), 4, { rough: 0.35, fade: (f) => 1 - f * f });
+    const foam = shoreStrip(sea, lite ? 2.2 : 3, lite ? 3 : 5, () => wy + 0.04, photoTex('water_foam', false), 6, { alphaMap: true, color: this.time?.night ? '#8fa0b8' : '#ffffff', rough: 0.6, opacity: 0.75, order: 2, fade: (f) => (1 - f) * (1 - f) });
+    for (const m of [mud, foam]) if (m) { this.group.add(m); }
+    if (foam) this.shores.push(foam);
   }
 
   update(dt, camX, t) {
     for (const f of this.animated || []) f(t, camX);
-    if (this.waterMat && this.waterMat.normalMap) { const o = this.waterMat.normalMap.offset; o.x = (t * 0.012) % 1; o.y = (t * 0.02) % 1; }
+    if (this.waterMats && this.waterMats.length) {
+      WATER_T.value = t % 1000;
+      // التيار: لون المي يمشي ببطء بعكس اتجاه اللعب، والرغوة تتنفس وتتحرك ويه الموج
+      for (const m of this.waterMats) { const o = m.map.offset; o.x = (t * (this.sea ? 0.004 : 0.009)) % 1; o.y = (Math.sin(t * 0.2) * 0.01); }
+      for (const f of this.shores) { f.material.opacity = 0.6 + Math.sin(t * 1.3) * 0.18; const o = f.material.alphaMap.offset; o.x = (t * 0.006) % 1; o.y = Math.sin(t * 0.9) * 0.02; }
+    }
     for (const fl of this.flags || []) if (Math.abs(fl.root.getWorldPosition(_wp).x - camX) < 70) fl.wave(t);
     if (this.weather) {
       const p = this.weather.points.geometry.attributes.position;

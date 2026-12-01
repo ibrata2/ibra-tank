@@ -30,5 +30,8 @@ if (mobile) {
     const src = fs.existsSync(path.join(lite, f)) ? path.join(lite, f) : fs.existsSync(far) ? far : path.join(hd, f);
     fs.copyFileSync(src, path.join(out, 'assets', f)); total += fs.statSync(src).size; n++;
   }
+  // صور النسيج (المي والجرف): النسخة الخفيفة 512 من assets-m/tex
+  const tdir = fs.existsSync(path.join(lite, 'tex')) ? path.join(lite, 'tex') : path.join(hd, 'tex');
+  if (fs.existsSync(tdir)) { fs.mkdirSync(path.join(out, 'assets', 'tex'), { recursive: true }); for (const f of fs.readdirSync(tdir)) { fs.copyFileSync(path.join(tdir, f), path.join(out, 'assets', 'tex', f)); total += fs.statSync(path.join(tdir, f)).size; } }
   console.log(`www: ${n} models, ${(total / 1048576).toFixed(1)} MB, v${version}`);
 } else console.log(`bundle v${version}`);

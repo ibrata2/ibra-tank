@@ -131,6 +131,71 @@ export function waterNormal(size = 256) {
   return (waterN = dataTex(nrm, S));
 }
 
+// ---------------------------------------------------------------- المي الواقعي (صور نسيج حقيقية)
+// assets/tex: water_river / water_marsh / water_sea (لون)، water_n (موج)، water_foam (رغوة)، shore_mud (طين الجرف)
+const texCache = {};
+export function photoTex(name, color = true) {
+  if (texCache[name]) return texCache[name];
+  const t = new THREE.TextureLoader().load('assets/tex/' + name + '.jpg');
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  if (color) t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = ANISO;
+  return (texCache[name] = t);
+}
+// ساعة المي المشتركة: طبقتين موج تمشي باتجاهين مختلفين بنفس خريطة البروز
+export const WATER_T = { value: 0 };
+const twoLayer = (src) => src.split('texture2D( normalMap, vNormalMapUv )').join(
+  '( ( texture2D( normalMap, vNormalMapUv + vec2( uWT * 0.019, uWT * 0.011 ) ) + texture2D( normalMap, vNormalMapUv * 0.53 + vec2( -uWT * 0.014, uWT * 0.021 ) ) ) * 0.5 )');
+export function waterMaterial(kind, night, opacity = 0.92) {
+  const map = photoTex('water_' + kind), n = photoTex('water_n', false);
+  n.repeat.set(3, 3);
+  const m = new THREE.MeshStandardMaterial({
+    map, color: night ? '#5d6c82' : '#d8d8d8',
+    // إشعاع خفيف من نفس الصورة: لون المي يبقى واضح بالغروب، والانعكاس فوقه
+    emissiveMap: map, emissive: night ? '#2a3a50' : '#ffffff', emissiveIntensity: night ? 0.5 : 0.42,
+    roughness: kind === 'marsh' ? 0.3 : 0.2, metalness: 0.04, transparent: true, opacity,
+    normalMap: n, normalScale: new THREE.Vector2(kind === 'sea' ? 0.7 : kind === 'marsh' ? 0.25 : 0.45, kind === 'sea' ? 0.7 : kind === 'marsh' ? 0.25 : 0.45),
+    envMapIntensity: kind === 'sea' ? 0.38 : 0.24,
+  });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uWT = WATER_T;
+    sh.fragmentShader = 'uniform float uWT;\n' + sh.fragmentShader.replace('#include <normal_fragment_maps>', twoLayer(THREE.ShaderChunk.normal_fragment_maps));
+  };
+  m.customProgramCacheKey = () => 'water2';
+  return m;
+}
+// إحداثيات نسيج بالعالم (متر) حتى الحجم يبقى ثابت مهما كان طول القطعة
+export function worldUV(geo, ox, oz, tile) {
+  const p = geo.attributes.position, uv = geo.attributes.uv;
+  for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getX(i) + ox) / tile, -(p.getZ(i) + oz) / tile);
+  uv.needsUpdate = true;
+}
+// شريط على حافة المي: رغوة (جهة المي) أو طين مبلول (جهة اليابسة) — يتلاشى بالعرض
+export function shoreStrip(pts, width, rows, yAt, tex, tile, opts = {}) {
+  const n = pts.length; if (n < 2) return null;
+  const pos = new Float32Array(n * rows * 3), col = new Float32Array(n * rows * 4), uv = new Float32Array(n * rows * 2), idx = [];
+  for (let i = 0; i < n; i++) {
+    const [x, z, dx, dz] = pts[i];
+    for (let j = 0; j < rows; j++) {
+      const f = j / (rows - 1), px = x + dx * width * f, pz = z + dz * width * f, k = i * rows + j;
+      pos.set([px, yAt(px, pz), pz], k * 3);
+      const a = (opts.fade ? opts.fade(f) : 1 - f);
+      col.set([1, 1, 1, a], k * 4);
+      uv.set([px / tile, pz / tile], k * 2);
+      if (i && j) { const a0 = (i - 1) * rows + j - 1, b0 = a0 + 1, c0 = k - 1, d0 = k; idx.push(a0, c0, b0, b0, c0, d0); }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 4));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  // الاتجاه يختلف حسب جهة الشريط — نخلي الوجهين مرسومين
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, roughness: opts.rough ?? 0.5, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, ...(opts.alphaMap ? { alphaMap: tex, color: opts.color || '#ffffff' } : { map: tex }), opacity: opts.opacity ?? 1 });
+  const mesh = new THREE.Mesh(g, m); mesh.receiveShadow = true; mesh.renderOrder = opts.order || 1;
+  return mesh;
+}
+
 // ---------------------------------------------------------------- انعكاس السما (IBL)
 // يبني قبة سما من ألوان وقت المرحلة + قرص الشمس/القمر، ويحولها لخريطة إضاءة محيطية.
 // النتيجة: المعدن والمي يعكسون سما المرحلة نفسها، والظل ياخذ لون السما بدل رمادي ثابت.
