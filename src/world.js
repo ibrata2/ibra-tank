@@ -5,6 +5,15 @@ import { groundMaps, GROUND_KIND, waterMaterial, worldUV, shoreStrip, photoTex, 
 import { regionForLevel, buildIraqProp, iraqHouse, landmark, cableSpan, streetSign, billboard, checkpoint, tWalls, taxi, kiaBus, reeds, mudhif, boat, pumpjack, flareStack, oilTank, iraqFlagPole, SHOPS, SLOGANS, streetNames, roadSignLines, pick as pickOne } from './iraq.js';
 
 // أي صورة أرض لكل بيئة (والجنوب الجاف طين متشقق بدل الرمل)
+// صور الأفق: aspect = ارتفاع/عرض الصورة بعد القص، lift = رفع بسيط حتى يبين فوق تلال الأرض البعيدة
+const SKY_PHOTO = {
+  // f: وين خط الأفق (رجل البنايات/الجبال) بالصورة من فوق · hc: ارتفاع المعالم فوق الأفق بالمتر · base: ارتفاع خط الأفق
+  city: { key: 'baghdad', aspect: 301 / 2048, f: 0.64, hc: 34, base: 3 }, ruins: { key: 'baghdad', aspect: 301 / 2048, f: 0.64, hc: 34, base: 3 },
+  desert: { key: 'dunes', aspect: 320 / 2048, f: 0.3, hc: 16, base: 2 },
+  palms: { key: 'palms', aspect: 470 / 2048, f: 0.42, hc: 26, base: 2 }, countryside: { key: 'palms', aspect: 470 / 2048, f: 0.42, hc: 26, base: 4 },
+  marsh: { key: 'marsh', aspect: 345 / 2048, f: 0.42, hc: 18, base: 0 },
+  mountains: { key: 'mountains', aspect: 458 / 2048, f: 0.62, hc: 70, base: 10 }, ice: { key: 'mountains', aspect: 458 / 2048, f: 0.62, hc: 70, base: 10 },
+};
 export function groundPhoto(id, region) {
   if (id === 'desert' && region && /الناصرية|السماوة/.test(region.name || '')) return 'cracked';
   return { desert: 'sand', palms: 'grass', countryside: 'grass', marsh: 'cracked', city: 'asphalt', ruins: 'rubble', mountains: 'rock', ice: 'snow' }[id] || 'sand';
@@ -213,7 +222,22 @@ export class World {
     // --- tread marks strip slightly above ground on the lane (darker)
     // skyline layers
     const skyMix = new THREE.Color(time.skyBottom).lerp(fogCol, 0.5);
-    (region.skyline || biome.skyline).forEach(([type, color], i) => {
+    // أفق من صورة حقيقية (بغداد، جبال كردستان، بساتين النخيل، كثبان الصحرا، الأهوار) — السما مقصوصة منها حتى تبين سما المرحلة
+    const pano = SKY_PHOTO[biome.id];
+    if (pano) {
+      const t = photoTex('sky_' + pano.key + '.png', true, true);
+      const H = pano.hc / pano.f, tileW = H / pano.aspect, W = length + 1400, rep = W / tileW;
+      t.wrapS = THREE.MirroredRepeatWrapping; t.wrapT = THREE.ClampToEdgeWrapping; t.repeat.set(rep, 1);
+      const tint = new THREE.Color('#ffffff').lerp(skyMix, time.night ? 0.35 : 0.16);
+      if (time.night) tint.multiplyScalar(0.32);
+      else if (time.name === 'غروب') tint.lerp(new THREE.Color('#ffb48a'), 0.3);
+      else if (time.name === 'فجر') tint.lerp(new THREE.Color('#ffc9a8'), 0.18);
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ map: t, color: tint, transparent: true, fog: false, depthWrite: false }));
+      m.position.set(length / 2, pano.base + pano.hc - H / 2, -290);
+      m.renderOrder = -10;
+      this.group.add(m);
+    }
+    (pano ? [] : region.skyline || biome.skyline).forEach(([type, color], i) => {
       const c = new THREE.Color(color).lerp(skyMix, time.night ? 0.72 + i * 0.1 : 0.2 + i * 0.2);
       if (time.night) c.multiplyScalar(0.55);
       const tex = skylineTexture(type, '#' + c.getHexString(), seed + i * 17, '#' + skyMix.getHexString(), i);

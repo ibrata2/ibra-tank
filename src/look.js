@@ -136,7 +136,7 @@ export function waterNormal(size = 256) {
 const texCache = {};
 export function photoTex(name, color = true) {
   if (texCache[name]) return texCache[name];
-  const t = new THREE.TextureLoader().load('assets/tex/' + name + '.jpg');
+  const t = new THREE.TextureLoader().load('assets/tex/' + (name.includes('.') ? name : name + '.jpg'));
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   if (color) t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = ANISO;
