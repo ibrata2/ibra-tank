@@ -5,6 +5,7 @@ import { createAdventure } from './adventure.js';
 import { ADVENTURE, ADVENTURE_REGION } from './adventure-plan.mjs';
 import { MODES, MODE_NAMES, vehicleFor, resolveSecret } from './campaign.mjs';
 import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { World, levelEnv, BIOMES, TIMES } from './world.js';
 import { buildTruck, buildAPC, buildCrate, buildFlag, buildProp, SOLDIER_TYPES, mat } from './models.js';
 import { buildSoldierHD as buildSoldier, buildTankHD as buildTank, buildHeliHD, buildSUV, buildBoatHD, TANK_FAMILIES } from './models_hd.js';
@@ -1106,7 +1107,7 @@ function updateVehicle(e, dt) {
   const sl = slopeAt(e.x, e.w * 0.35);
   e.m.root.position.set(e.x, e.y, e.z);
   e.m.root.rotation.z = sl;
-  if (e.m.tank) { e.m.tank.setFacing(want); e.m.tank.spinWheels(e.vx * dt * want); }
+  if (e.m.tank) { e.m.tank.setFacing(want); e.m.tank.spinWheels(e.vx * dt * want); if (Math.abs(e.x - G.camX) < 45) { const acc = dt > 0 ? (e.vx - (e.lastVx ?? e.vx)) / dt * want : 0; e.lastVx = e.vx; e.m.tank.suspension(dt, ground, e.x, want, sl, acc, G.t); } }
   else { e.m.body.rotation.y = want > 0 ? 0 : Math.PI; for (const w of e.m.wheels) w.rotation.z -= e.vx * want * dt / 0.5; }
   if (Math.abs(e.vx) > 1 && Math.random() < dt * 8) fx.dustPuff(e.x - want * e.w / 2, e.y, world.biome.track, 1, -e.vx * 0.3);
   // weapons
@@ -1404,10 +1405,14 @@ window.addEventListener('keydown', (ev) => {
   if (G.state === 'play') {
     if (G.mission?.transfer && !['Escape','KeyP'].includes(ev.code)) return;
     if (/^Digit[1-6]$/.test(ev.code) || /^Numpad[1-6]$/.test(ev.code)) selectWeapon(parseInt(ev.code.slice(-1), 10) - 1);
-    if (ev.code === 'KeyQ') selectNextAvailable(-1);
+    if (ev.code === 'Tab') { ev.preventDefault(); selectNextAvailable(-1); }
     if (ev.code === 'KeyE') selectNextAvailable(1);
-    if (ev.code === 'Escape' || ev.code === 'KeyP') pause(true);
+    if (ev.code === 'KeyP' && orbit) { G.frozen = !G.frozen; toast(G.frozen ? 'إيقاف — الكاميرا الحرة شغالة' : 'تكملة', 'ok'); }
+    else if (ev.code === 'Escape' || ev.code === 'KeyP') pause(true);
   } else if (G.state === 'paused' && (ev.code === 'Escape' || ev.code === 'KeyP')) pause(false);
+  // O: كاميرا حرة للفحص (سحب بالماوس للف، العجلة للتقريب، كليك يمين للتحريك) · Q: تبديل الجودة
+  if (ev.code === 'KeyO' && (G.state === 'play' || G.state === 'menu')) toggleOrbit();
+  if (ev.code === 'KeyQ' && !ev.repeat) { const order = ['low', 'medium', 'high']; S.quality = order[(order.indexOf(S.quality) + 1) % 3]; const qs = $('quality'); if (qs) qs.value = S.quality; resScale = 1; autoNoShadow = false; save(); applyQuality(); toast('الجودة: ' + ({ low: 'خفيفة', medium: 'متوسطة', high: 'عالية' })[S.quality], 'ok'); }
   else if (G.state === 'complete' && (ev.code === 'Enter' || ev.code === 'Space')) nextLevel();
   if (ev.code === 'KeyM') { sfx.setVolume(sfx.volume > 0 ? 0 : (S.volume || 0.7)); toast(sfx.volume > 0 ? 'الصوت مفعّل' : 'الصوت مكتوم', 'ok'); }
   if (ev.code === 'F11' && window.ibra) { ev.preventDefault(); window.ibra.fullscreen(); }
@@ -1487,6 +1492,7 @@ function updatePlayer(dt) {
   tank.recoil(P.recoil);
   tank.turret.position.y = (tank.turret.userData.baseY || 0) + Math.sin(G.t * 30) * 0.008 * Math.min(1, Math.abs(P.vx));
   tank.spinWheels(P.vx * P.facing * dt);
+  { const acc = dt > 0 ? (P.vx - (P.lastVx ?? P.vx)) / dt * P.facing : 0; P.lastVx = P.vx; P.accS = lerp(P.accS || 0, acc, Math.min(1, dt * 8)); tank.suspension(dt, ground, P.x, P.facing, P.slope || 0, P.accS, G.t); }
   tank.treadMap.offset.y -= P.vx * P.facing * dt * 0.17;
   // dust & exhaust
   P.dustT -= dt;
@@ -1628,6 +1634,16 @@ function exitSpecialToMenu() {
   G.state = 'menu'; save(); refreshMenu(); show('menu');
 }
 
+// ---------------------------------------------------------------- كاميرا حرة للفحص (O)
+let orbit = null;
+function toggleOrbit() {
+  if (orbit) { orbit.dispose(); orbit = null; G.freeCam = false; G.frozen = false; toast('رجعت كاميرا اللعب', 'ok'); return; }
+  G.freeCam = true;
+  orbit = new OrbitControls(camera, renderer.domElement);
+  orbit.target.set(P.x, (P.y ?? ground(P.x)) + 1.4, 0); orbit.enableDamping = true; orbit.dampingFactor = 0.12; orbit.maxDistance = 120; orbit.minDistance = 2;
+  camera.position.set(P.x + 2, ground(P.x) + 1.2, 10); orbit.update();
+  toast('كاميرا حرة: اسحب للف · العجلة للتقريب · P إيقاف · O رجوع', 'ok');
+}
 function pause(p) {
   if (p && G.state === 'play') { firing = false; G.state = 'paused'; show('pause'); }
   else if (!p && G.state === 'paused') { G.state = 'play'; show(null); }
@@ -1750,14 +1766,15 @@ let booted = false; // وقت شاشة التحميل ما نرسم شي (الش
 function frame() {
   requestAnimationFrame(frame);
   if (!booted) { clock.getDelta(); return; }
-  const rawDt = clock.getDelta(), dt = Math.min(0.05, rawDt);
+  const rawDt = clock.getDelta(); let dt = Math.min(0.05, rawDt);
   G.t += dt;
   governor(rawDt);
   if (touch) touch.setHeli(G.state === 'play' && P.vehicle === 'heli' && P.disabled <= 0);
+  if (G.frozen) dt = 0;
   if (G.state === 'play') { stepPlay(dt); hud.update(dt); updateFloaters(dt); }
   else if (G.state === 'menu') {
     // idle tank in menu
-    tank.setFacing(1); tank.setAim(0.12 + Math.sin(G.t * 0.5) * 0.05); tank.waveFlag(G.t, 1.5);
+    tank.setFacing(1); tank.setAim(0.12 + Math.sin(G.t * 0.5) * 0.05); tank.waveFlag(G.t, 1.5); tank.suspension(dt, ground, P.x, 1, 0, 0, G.t);
     tank.root.position.set(P.x, ground(P.x), 0);
     traj.visible = false;
     sfx.engine(0, false);
@@ -1771,7 +1788,7 @@ function frame() {
     world.update(dt, G.state === 'menu' ? P.x : G.camX, G.t);
     if (G.state === 'play' && !G.special) civs.update(dt, G.camX, { x: P.x, vehicle: P.vehicle }, civDanger);
   }
-  if (G.freeCam) { /* debug */ } else if (G.special && G.state !== 'menu') G.special.camera(dt); else if(G.mission?.transfer)G.mission.camera(dt);else updateCamera(dt, G.t);
+  if (orbit) { if (!G.frozen) orbit.target.lerp(new THREE.Vector3(P.x, (P.y ?? ground(P.x)) + 1.4, 0), 0.1); orbit.update(); } else if (G.freeCam) { /* debug */ } else if (G.special && G.state !== 'menu') G.special.camera(dt); else if(G.mission?.transfer)G.mission.camera(dt);else updateCamera(dt, G.t);
   renderer.render(scene, camera);
 }
 
@@ -1808,4 +1825,4 @@ frame();
 
 // debug hooks for automated tests
 window.__w = world; window.__tank = tank;
-window.__game = { civs, renderer, THREE, scene, camera, world, loadGLB, glbPendingKeys, damageEnemy, rigTelemetry, FEEL, models: { buildSoldier, buildTank, buildHeliHD, buildSUV, buildBoatHD, buildTruck, buildAPC, buildProp, iraqHouse, mudhif, buildIraqProp }, startSpecial, G, P, get S() { return S; }, startGame, buildLevel, WEAPONS, spawnVehicle, spawnSoldier, spawnFriend, winch, muzzleInfo, spawnCrate, collectCrate, resolveSecret, vehicleFor, addXP, keys, stepPlay, fx, ground, nextLevel };
+window.__game = { tank, civs, renderer, THREE, scene, camera, world, loadGLB, glbPendingKeys, damageEnemy, rigTelemetry, FEEL, models: { buildSoldier, buildTank, buildHeliHD, buildSUV, buildBoatHD, buildTruck, buildAPC, buildProp, iraqHouse, mudhif, buildIraqProp }, startSpecial, G, P, get S() { return S; }, startGame, buildLevel, WEAPONS, spawnVehicle, spawnSoldier, spawnFriend, winch, muzzleInfo, spawnCrate, collectCrate, resolveSecret, vehicleFor, addXP, keys, stepPlay, fx, ground, nextLevel };

@@ -6,6 +6,7 @@ import { canvasTex, rng, treadTexture, wheelTexture, iraqFlagTexture } from './t
 import { mat, SOLDIER_TYPES, UNIFORMS } from './models.js';
 import { GLB, splitGLB, onGLB, glbPending, glbVehicle } from './glb.js';
 import { isRigged, buildRiggedSoldier } from './rigsoldier.js';
+import { applyGrime, paintFlag, whipAntenna, muzzleCrown, makeSuspension } from './tankfx.js';
 
 const std = (color, rough = 0.75, metal = 0.25, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
 const gcache = new Map();
@@ -496,7 +497,7 @@ export const TANK_FAMILIES = [
 export const TANK_GLB = {
   0: { key: 'tank0', s: 7.8, pivot: [0.205, 0.279], gr: 0.034, gz: 0.042, tur: [-0.165, 0.33, 0.224], muzzleX: 0.685, flagPos: [-0.75, 0.75, 0.75],
     wheels: [[-0.2464, 0.0698, 0.062], [-0.0939, 0.0698, 0.0609], [0.0356, 0.0713, 0.0582], [0.1567, 0.0708, 0.0593], [0.2796, 0.0703, 0.0598], [-0.361, 0.117, 0.036], [0.373, 0.123, 0.034]],
-    trk: [-0.355, 0.375, 0.012, 0.135, 0.022, 9], pitch: 0.017 },
+    trk: [-0.355, 0.375, 0.012, 0.135, 0.022, 9], pitch: 0.017, flagOn: 'turret' },
   1: { key: 'tank1', s: 8.4, pivot: [0.17, 0.256], gr: 0.035, gz: 0.06, tur: [-0.445, 0.25, 0.218], muzzleX: 0.709, flagPos: [-1.9, 0.95, 0.95],
     wheels: [0, 1, 2, 3, 4, 5].map((k) => [-0.235 + 0.1085 * k, 0.057, 0.042]),
     trk: [-0.333, 0.38, 0.01, 0.12, 0.022, 0.075], pitch: 0.0154 },
@@ -517,7 +518,8 @@ function trackDist(T, x, y) {
   return Math.min(Math.abs(y - yt), Math.abs(y - yb));
 }
 const TRACK_GLSL = `
-uniform float uTrkOff; uniform vec4 uTrk; uniform float uTrkPitch;
+uniform float uTrkOff; uniform vec4 uTrk; uniform float uTrkPitch; uniform float uWX[8]; uniform float uWO[8]; uniform int uWN;
+float trkSus(float x){ if(uWN<1) return 0.; if(x<=uWX[0]) return uWO[0]; for(int i=0;i<7;i++){ if(i+1>=uWN) break; if(x<=uWX[i+1]){ float f=(x-uWX[i])/max(uWX[i+1]-uWX[i],1e-4); return mix(uWO[i],uWO[i+1],f);} } for(int i=0;i<8;i++){ if(i==uWN-1) return uWO[i]; } return 0.; }
 vec3 trkP(float s, out float th){ float x0=uTrk.x,x1=uTrk.y,yc=(uTrk.z+uTrk.w)*.5,R=(uTrk.w-uTrk.z)*.5,L=x1-x0,P=3.14159265*R,T=2.*L+2.*P; s=mod(s,T);
   if(s<L){ th=0.; return vec3(x0+s,yc+R,0.); }
   if(s<L+P){ float f=1.5707963-(s-L)/R; th=f-1.5707963; return vec3(x1+R*cos(f),yc+R*sin(f),0.); }
@@ -528,11 +530,12 @@ float trkS(vec2 q){ float x0=uTrk.x,x1=uTrk.y,yc=(uTrk.z+uTrk.w)*.5,R=(uTrk.w-uT
   if(q.x>x1){ float a=atan(q.y-yc,q.x-x1); return L+(1.5707963-a)*R; }
   float a=atan(q.y-yc,q.x-x0); float b=a<0.?(-1.5707963-a):(4.712389-a); return 2.*L+P+b*R; }
 `;
-function trackMaterial(base, T, pitch) {
+function trackMaterial(base, T, pitch, grime) {
   const m = base.clone();
-  const u = { uTrkOff: { value: 0 }, uTrk: { value: new THREE.Vector4(T[0], T[1], T[2], T[3]) }, uTrkPitch: { value: pitch } };
+  const u = { uTrkOff: { value: 0 }, uTrk: { value: new THREE.Vector4(T[0], T[1], T[2], T[3]) }, uTrkPitch: { value: pitch }, uWX: { value: new Array(8).fill(0) }, uWO: { value: new Array(8).fill(0) }, uWN: { value: 0 } };
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u);
+    if (grime) grime.patch = true;
     sh.vertexShader = TRACK_GLSL + sh.vertexShader
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
         float trS=trkS(position.xy), th0, th1; vec3 trA=trkP(trS,th0); vec3 trB=trkP(trS+mod(uTrkOff,uTrkPitch),th1);
@@ -542,9 +545,11 @@ function trackMaterial(base, T, pitch) {
         objectTangent.xy=trR*objectTangent.xy;
         #endif`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        transformed.xy = trB.xy + trR*(position.xy-trA.xy);`);
+        transformed.xy = trB.xy + trR*(position.xy-trA.xy);
+        { float yc=(uTrk.z+uTrk.w)*.5, R=(uTrk.w-uTrk.z)*.5; float wk=clamp((yc-transformed.y)/R*1.6-0.2,0.,1.); transformed.y += trkSus(transformed.x)*wk; }`);
   };
-  m.customProgramCacheKey = () => 'glbtrack';
+  if (grime) { const prev = m.onBeforeCompile; m.onBeforeCompile = (sh) => { prev(sh); applyGrime(sh, grime); }; }
+  m.customProgramCacheKey = () => 'glbtrack' + (grime ? 'g' : '');
   m.userData.trk = u;
   return m;
 }
@@ -576,6 +581,13 @@ function glbParts(GC) {
   return (glbSplitCache[GC.key] = r);
 }
 const glbTintCache = {};
+// صندوق القطعة نفسها (المثلثات المفهرسة بس — مو كل نقاط المجسم المشتركة)
+function partBox(geo) {
+  const p = geo.attributes.position, ix = geo.index, b = new THREE.Box3(), v = new THREE.Vector3();
+  if (!ix) { geo.computeBoundingBox(); return geo.boundingBox.clone(); }
+  for (let i = 0; i < ix.count; i++) { v.fromBufferAttribute(p, ix.getX(i)); b.expandByPoint(v); }
+  return b;
+}
 function applyTankGLB(GC, g, turret, gunPivot, muzzle, ups, wheels, tint) {
   const sp = glbParts(GC); if (!sp) return null;
   for (const c of [...g.children]) if (c !== turret && !ups.includes(c)) g.remove(c);
@@ -585,27 +597,64 @@ function applyTankGLB(GC, g, turret, gunPivot, muzzle, ups, wheels, tint) {
   let m = sp.material;
   if (tint) m = glbTintCache[GC.key + tint] || (glbTintCache[GC.key + tint] = (() => { const c = m.clone(); c.color = new THREE.Color(1, 1, 1).lerp(new THREE.Color(tint), 0.6).multiplyScalar(1.25); return c; })());
   const S = GC.s;
+  // خامة حديد عسكري مطفي: غبار وخدوش وصدا (نسخة وحدة لكل مجسم/لون)
+  const gk = GC.key + '|' + (tint || 'p') + '|grime';
+  const grimeOpts = { sc: S, low: 0.45, dust: tint ? '#9c8e72' : '#b49a72' };
+  m = glbTintCache[gk] || (glbTintCache[gk] = (() => { const c = m.clone(); c.onBeforeCompile = (sh) => applyGrime(sh, grimeOpts); c.customProgramCacheKey = () => 'grime'; return c; })());
   const add = (geom, parent, ox, oy) => { if (!geom) return; const mm = new THREE.Mesh(geom, m); mm.scale.setScalar(S); mm.position.set(-ox, -oy, 0); mm.userData.keep = true; mm.castShadow = mm.receiveShadow = true; parent.add(mm); };
   add(sp.parts.hull, g, 0, 0);
+  const hullMesh = g.children[g.children.length - 1];
   // عجلات تدور
   (GC.wheels || []).forEach((w, i) => {
     const geom = sp.parts['w' + i]; if (!geom) return;
-    const piv = new THREE.Group(); piv.position.set(w[0] * S, w[1] * S, 0); piv.userData.r = w[2] * S; g.add(piv); wheels.push(piv);
+    const piv = new THREE.Group(); piv.position.set(w[0] * S, w[1] * S, 0); piv.userData.r = w[2] * S; piv.userData.road = w[1] <= Math.min(...GC.wheels.map((q) => q[1])) + 0.012; g.add(piv); wheels.push(piv);
     const mm = new THREE.Mesh(geom, m); mm.scale.setScalar(S); mm.position.set(-w[0] * S, -w[1] * S, 0); mm.userData.keep = true; mm.castShadow = mm.receiveShadow = true; piv.add(mm);
   });
   // الجنزير يتحرك
   let track = null;
   if (sp.parts.track) {
-    const tm = trackMaterial(m, GC.trk, GC.pitch);
+    const tm = trackMaterial(sp.material === m ? m : m, GC.trk, GC.pitch, grimeOpts);
     const mm = new THREE.Mesh(sp.parts.track, tm); mm.scale.setScalar(S); mm.userData.keep = true; mm.castShadow = mm.receiveShadow = true; mm.frustumCulled = false; g.add(mm);
     track = tm.userData.trk;
   }
   add(sp.parts.turret, turret, turret.position.x, turret.position.y);
+  const turretMesh = turret.children[turret.children.length - 1];
   const px = GC.pivot[0] * S, py = GC.pivot[1] * S;
   gunPivot.position.set(px - turret.position.x, py - turret.position.y, 0);
   add(sp.parts.gun, gunPivot, px, py);
   muzzle.position.set(GC.muzzleX * S - px + 0.1, 0, 0);
-  return { gunX: gunPivot.position.x, track, S };
+  // فوهة إلها سُمك (حافة وفتحة غامقة) بنهاية السبطانة
+  const crown = muzzleCrown(GC.gr * S * 0.9); crown.position.set(GC.muzzleX * S - px - 0.03, 0, 0); gunPivot.add(crown);
+  // أنتينات تهتز ورا البرج (تلتصق على سطح البرج نفسه)
+  const antennas = [];
+  if (turretMesh) {
+    const tb = partBox(turretMesh.geometry);
+    const ray = new THREE.Raycaster(); g.updateMatrixWorld(true);
+    for (const [fx, fz, len] of [[0.12, 0.62, 2.7], [0.2, -0.6, 2.1]]) {
+      const lx = (tb.min.x + (tb.max.x - tb.min.x) * fx) * S - turret.position.x, lz = (tb.min.z + (tb.max.z - tb.min.z) * (0.5 + fz * 0.5)) * S;
+      const from = new THREE.Vector3(lx, 30, lz).applyMatrix4(turret.matrixWorld);
+      ray.set(from, new THREE.Vector3(0, -1, 0).transformDirection(turret.matrixWorld));
+      const hit = ray.intersectObject(turretMesh, false)[0]; if (!hit) continue;
+      const a = whipAntenna(len); a.position.copy(turret.worldToLocal(hit.point.clone())); a.position.y -= 0.03; turret.add(a); antennas.push(a);
+    }
+  }
+  // علم العراق مرسوم على جنب البدن (ورا، فوگ الجنزير)
+  let flags = [];
+  if (!tint && hullMesh) {
+    const hb = partBox(hullMesh.geometry), sideH = (hb.max.y - GC.trk[3]) * S;
+    g.updateMatrixWorld(true);
+    if ((sideH > 0.75 && GC.flagOn !== 'turret') || !turretMesh) {
+      const fx = (hb.min.x + (hb.max.x - hb.min.x) * 0.3) * S, fy = GC.trk[3] * S + Math.min(0.32, sideH * 0.4);
+      flags = paintFlag(hullMesh, g, new THREE.Vector3(fx, fy, 0), new THREE.Vector2(Math.min(1.25, S * 0.15), Math.min(0.82, S * 0.1)));
+    } else {
+      // جنب البدن واطي (مثل T-62): العلم ينرسم على جنب البرج مثل الدبابات الحقيقية
+      const tb = partBox(turretMesh.geometry);
+      const tx = (tb.min.x + (tb.max.x - tb.min.x) * 0.36) * S, ty = (tb.min.y + (tb.max.y - tb.min.y) * 0.2) * S;
+      flags = paintFlag(turretMesh, g, new THREE.Vector3(tx, ty, 0), new THREE.Vector2(0.86, 0.56));
+      flags.forEach((d) => turret.attach(d));
+    }
+  }
+  return { gunX: gunPivot.position.x, track, S, antennas, flags };
 }
 
 function stadium(x0, x1, y0, y1) {
@@ -774,10 +823,25 @@ function buildFamily(fi, paint, opts) {
   let flagPos = [fi === 0 ? -1.3 : -2.3, (fi === 0 ? 0.8 : 0.9) + 0.6, fi === 0 ? 0.85 : 1.05];
   const GC = TANK_GLB[fi];
   let glbTrack = null;
-  if (GC && GLB[GC.key]) { const r = applyTankGLB(GC, g, turret, gunPivot, muzzle, ups, wheels, opts.tint); if (r) { gunX = r.gunX; flagPos = GC.flagPos; if (r.track) glbTrack = { u: r.track, S: r.S }; } }
+  let antennas = [], sus = null, sprung = null;
+  if (GC && GLB[GC.key]) {
+    const r = applyTankGLB(GC, g, turret, gunPivot, muzzle, ups, wheels, opts.tint);
+    if (r) {
+      gunX = r.gunX; flagPos = GC.flagPos; if (r.track) glbTrack = { u: r.track, S: r.S }; antennas = r.antennas;
+      // البدن والبرج على النوابض: ينفصلون عن العجلات والجنزير حتى يميلون ويهتزون فوگها
+      sprung = new THREE.Group(); sprung.name = 'sprung';
+      for (const c of [...g.children]) if (!wheels.includes(c) && !(c.material && c.material.userData && c.material.userData.trk)) sprung.add(c);
+      g.add(sprung);
+      const road = wheels.filter((w) => w.userData.road);
+      if (road.length) {
+        sus = makeSuspension(road.map((w) => ({ piv: w, y0: w.position.y, x: w.position.x })).sort((a, b) => a.x - b.x));
+        if (glbTrack) { glbTrack.u.uWN.value = sus.list.length; sus.list.forEach((w, i) => { glbTrack.u.uWX.value[i] = w.x / r.S; }); }
+      }
+    }
+  }
   shadowAll(g);
   bake(g);
-  return { group: g, turret, gunPivot, muzzle, breech, wheels, ups, gunBaseX: gunX, flagPos, glbTrack };
+  return { group: g, turret, gunPivot, muzzle, breech, wheels, ups, gunBaseX: gunX, flagPos, glbTrack, antennas, sus, sprung, pitch: { a: 0, v: 0, h: 0, hv: 0 } };
 }
 
 export function buildTankHD(scheme = 'player', seed = 3) {
@@ -826,6 +890,27 @@ export function buildTankHD(scheme = 'player', seed = 3) {
     setFacing(f) { body.rotation.y = f > 0 ? 0 : Math.PI; },
     setAim(a) { fams[cur].gunPivot.rotation.z = a; },
     recoil(k) { fams[cur].gunPivot.position.x = fams[cur].gunBaseX - Math.min(k, 1) * 0.45; },
+    // نوابض وميلان: ground(x) ارتفاع الأرض، x موقع الدبابة، accel تسارعها (م/ث²) — للاعب والأعداء القريبين
+    suspension(dt, ground, x, facing, slope, accel, t) {
+      const f = fams[cur]; if (!f) return;
+      const y0 = ground(x), tn = Math.tan(slope || 0);
+      // مطبات صغيرة بالرمل/الطريق فوگ شكل الأرض الكبير حتى النوابض تشتغل حتى بالأرض المستوية
+      const bump = (wx) => Math.sin(wx * 2.3) * 0.035 + Math.sin(wx * 5.1 + 1.3) * 0.02 + Math.max(0, Math.sin(wx * 0.71)) ** 8 * 0.09;
+      if (f.sus) {
+        f.sus.step(dt, (lx) => { const wx = x + lx * facing; return ground(wx) - (y0 + tn * lx * facing) + bump(wx); });
+        if (f.glbTrack) f.sus.list.forEach((w, i) => { f.glbTrack.u.uWO.value[i] = w.o / f.glbTrack.S; });
+      }
+      if (f.sprung) {
+        const p = f.pitch, L = f.sus ? f.sus.list : [];
+        const front = L.length ? L[L.length - 1].o : 0, rear = L.length ? L[0].o : 0, mid = L.length ? L.reduce((a, w) => a + w.o, 0) / L.length : 0;
+        // التسارع يرفع المقدمة (يكبس الورا) والفرامل تنزلها — نابض ومخمّد
+        const target = (front - rear) * 0.18 + THREE.MathUtils.clamp(accel || 0, -12, 12) * 0.0065;
+        p.v += (90 * (target - p.a) - 9 * p.v) * Math.min(dt, 1 / 30); p.a += p.v * Math.min(dt, 1 / 30);
+        p.hv += (140 * (mid * 0.55 - p.h) - 12 * p.hv) * Math.min(dt, 1 / 30); p.h += p.hv * Math.min(dt, 1 / 30);
+        f.sprung.rotation.z = p.a; f.sprung.position.y = p.h;
+        for (const a of f.antennas) a.userData.antenna.step(dt, (accel || 0) + p.v * 30, p.hv * 20, t || 0);
+      }
+    },
     spinWheels(d) { const f = fams[cur]; for (const w of f.wheels) w.rotation.z -= d / (w.userData.r || 0.4); if (f.glbTrack) f.glbTrack.u.uTrkOff.value += d / f.glbTrack.S; },
     waveFlag(t, speed) {
       const f = fams[cur]; if (!f || !f.cloth) return;
