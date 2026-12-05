@@ -170,6 +170,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { path: dist, merge-multiple: true }
       - run: ls -la dist
+      # ملف مضغوط للويندوز (ترحيب + تعليمات + ملف التنصيب) — ملف الـ exe الأصلي يبقى بالإصدار لأن التحديث من داخل اللعبة يعتمد عليه
+      - name: Windows zip package
+        run: python3 packaging/make_zip.py "${{ steps.ver.outputs.v }}" dist && ls -la dist
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
@@ -178,10 +181,11 @@ jobs:
           name: IBRA TANK v${{ steps.ver.outputs.v }}
           make_latest: true
           files: |
+            dist/*.zip
             dist/*.exe
             dist/*.apk
             dist/*.ipa
           body: |
-            🖥 ويندوز: حمّل ملف IBRA-TANK-Setup وشغّله (التحديث: نصّب النسخة الجديدة فوق القديمة).
+            🖥 ويندوز: حمّل الملف المضغوط IBRA-TANK-${{ steps.ver.outputs.v }}.zip، فك الضغط وشغّل ملف التنصيب (داخله ترحيب وتعليمات التنصيب). التحديث: نصّب النسخة الجديدة فوق القديمة.
             📱 أندرويد: حمّل ملف android.apk وثبّته (التحديثات الجاية تنزل من داخل اللعبة).
             🍎 آيفون: ملف ios-unsigned.ipa بدون توقيع — يتوقّع ببرنامج التوقيع ثم يتثبت.
