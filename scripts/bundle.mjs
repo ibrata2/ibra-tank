@@ -16,6 +16,7 @@ await build({
   bundle: true, minify: true, format: 'iife',
   outfile: path.join(out, 'game.bundle.js'),
   define: { __LITE__: mobile ? 'true' : 'false' },
+  external: ['node:*'], logOverride: { 'empty-import-meta': 'silent' },
   // الموبايل: صيغة جافاسكربت قديمة حتى تشتغل على نسخ WebView القديمة بأجهزة الأندرويد
   ...(mobile ? { target: ['es2017'] } : {}),
 });

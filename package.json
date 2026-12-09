@@ -1,7 +1,7 @@
 {
   "name": "ibra-tank",
   "productName": "IBRA TANK",
-  "version": "1.18.1",
+  "version": "1.19.0",
   "description": "IBRA TANK — درع العراق: لعبة دبابة ثلاثية الأبعاد بمراحل لا تنتهي",
   "author": "Ibrahim Al-Khazraji (IBRAPROGRAM)",
   "license": "MIT",
@@ -22,7 +22,9 @@
     "test:flight": "node scripts/test-flight.cjs",
     "test:air-support": "node scripts/test-air-support.cjs"
   },
-  "dependencies": {},
+  "dependencies": {
+    "jolt-physics": "^1.1.2"
+  },
   "devDependencies": {
     "electron": "^45.1.0",
     "electron-builder": "^26.18.0",

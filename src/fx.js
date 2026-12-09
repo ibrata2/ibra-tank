@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { radialTex, smokeTex } from './textures.js';
+import { LITE } from './mobile.js';
+import { JoltDebris } from './jolt-debris.js';
 
 export class FX {
   constructor(scene) {
@@ -21,9 +23,13 @@ export class FX {
     // debris
     this.debris = [];
     const dg = new THREE.BoxGeometry(0.25, 0.18, 0.2);
+    this.debrisBase = new THREE.Vector3(0.25, 0.18, 0.2);
+    // الحاسبة: شظايا Jolt حقيقية وأكثر؛ الموبايل يبقى على الشظايا الخفيفة
+    this.jd = null; this.focusX = 0;
+    if (!LITE) JoltDebris.create().then(j => { this.jd = j; }).catch(e => console.warn('Jolt off:', e));
     this.debrisMat = new THREE.MeshStandardMaterial({ color: '#3a332b', roughness: 1 });
     this.debrisPool = [];
-    for (let i = 0; i < 140; i++) { const m = new THREE.Mesh(dg, this.debrisMat); m.visible = false; m.castShadow = true; scene.add(m); this.debrisPool.push(m); }
+    for (let i = 0; i < (LITE ? 140 : 320); i++) { const m = new THREE.Mesh(dg, this.debrisMat); m.visible = false; m.castShadow = true; scene.add(m); this.debrisPool.push(m); }
     // scorch decals
     this.scorches = [];
     const sg = new THREE.PlaneGeometry(1, 1); sg.rotateX(-Math.PI / 2);
@@ -91,7 +97,8 @@ export class FX {
     for (let i = 0; i < Math.round(6 * size); i++) {
       this.spawn({ tex: 'spark', x, y: y + 0.5, vx: (Math.random() - 0.5) * 22 * size, vy: Math.random() * 16 * size, life: 0.5 + Math.random() * 0.6, size0: 0.35, size1: 0.1, g: 18, drag: 0.5 });
     }
-    const nd = Math.round((opts.debris ?? 5) * size);
+    this.focusX = x;
+    const nd = Math.round((opts.debris ?? 5) * size * (this.jd ? 1.7 : 1));
     for (let i = 0; i < nd; i++) this.debrisPiece(x, y + 0.3, (Math.random() - 0.5) * 14 * size, 4 + Math.random() * 10 * size, opts.debrisColor);
     this.light(x, y, 40 * size, 0.3);
   }
@@ -100,7 +107,14 @@ export class FX {
     const m = this.debrisPool.pop(); if (!m) return;
     m.visible = true; m.position.set(x, y, (Math.random() - 0.5) * 3);
     const s = 0.5 + Math.random() * 1.6; m.scale.set(s, s * (0.5 + Math.random()), s);
-    this.debris.push({ m, vx, vy, vz: (Math.random() - 0.5) * 6, rx: Math.random() * 10, ry: Math.random() * 10, life: 3 + Math.random() * 2, smokeT: 0, burning: Math.random() < 0.3 });
+    const vz = (Math.random() - 0.5) * 6, rx = Math.random() * 10, ry = Math.random() * 10;
+    if (this.jd) {
+      m.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      const h = this.jd.spawn(m, this.debrisBase, vx, vy, vz, rx - 5, ry - 5, (Math.random() - 0.5) * 10);
+      this.debris.push({ m, h, life: 7 + Math.random() * 4, smokeT: 0, burning: Math.random() < 0.3, sink: 0 });
+      return;
+    }
+    this.debris.push({ m, vx, vy, vz, rx, ry, life: 3 + Math.random() * 2, smokeT: 0, burning: Math.random() < 0.3 });
   }
 
   muzzle(x, y, dirx, diry, size = 1) {
@@ -130,9 +144,17 @@ export class FX {
       p.s.material.opacity = p.a0 * (1 - k) * (k < 0.1 ? k * 10 * 0.5 + 0.5 : 1);
       p.s.material.rotation += p.spin * dt;
     }
+    if (this.jd && this.debris.length) { this.jd.syncGround(this.focusX, groundAt); this.jd.step(dt); }
     for (let i = this.debris.length - 1; i >= 0; i--) {
       const d = this.debris[i];
       d.life -= dt;
+      if (d.h) {
+        this.jd.read(d.h, d.m);
+        if (d.life < 1) d.m.position.y -= (1 - d.life) * 0.4; // تغوص بالأرض بهدوء قبل ما تختفي
+        if (d.burning && d.life > 3) { d.smokeT -= dt; if (d.smokeT < 0) { d.smokeT = 0.08; this.spawn({ tex: 'smoke', additive: false, x: d.m.position.x, y: d.m.position.y, z: d.m.position.z, vy: 1, life: 0.8, size0: 0.3, size1: 1.2, alpha: 0.5, color: '#333' }); } }
+        if (d.life <= 0 || d.m.position.y < groundAt(d.m.position.x) - 8) { this.jd.remove(d.h); d.m.visible = false; this.debrisPool.push(d.m); this.debris.splice(i, 1); }
+        continue;
+      }
       d.vy -= 22 * dt;
       d.m.position.x += d.vx * dt; d.m.position.y += d.vy * dt; d.m.position.z += d.vz * dt;
       d.m.rotation.x += d.rx * dt; d.m.rotation.y += d.ry * dt;
@@ -148,7 +170,7 @@ export class FX {
   clear() {
     for (const p of this.particles) { p.s.visible = false; this.pool.push(p.s); }
     this.particles = [];
-    for (const d of this.debris) { d.m.visible = false; this.debrisPool.push(d.m); }
+    for (const d of this.debris) { if (d.h) this.jd.remove(d.h); d.m.visible = false; this.debrisPool.push(d.m); }
     this.debris = [];
     for (const s of this.scorches) s.m.visible = false;
   }
