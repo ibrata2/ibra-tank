@@ -217,7 +217,7 @@ func spawn_vehicle(kind: String, x: float) -> Unit:
 		"tank":
 			var tm = TankModel.new(); tm.setup(false, tint); e.m = tm
 			add_child(tm); tm.set_tier(mini(24, int(Save.S.level * 1.4) + randi() % 3))
-			e.hp = 420; e.w = 7.4; e.h = 3.0; e.xp = 100; e.pref = 22 + randf() * 6; e.speed = 4.2; e.aim = 0.1
+			e.hp = 420; e.w = maxf(7.4, tm.length * 0.92); e.h = 3.0; e.xp = 100; e.pref = 22 + randf() * 6; e.speed = 4.2; e.aim = 0.1
 		"heli":
 			var vm = VehicleModel.new(); vm.setup("heli1", tint, 0.9); e.m = vm
 			e.hp = 220; e.w = 7.5; e.h = 2.5; e.xp = 120; e.speed = 9; e.alt = 13 + randf() * 4; e.hover = randf() * 10
@@ -434,7 +434,8 @@ func _update_vehicle(e: Unit, dt: float) -> void:
 	elif dist < e.pref - 6: move = -want * 0.5
 	e.vx = lerpf(e.vx, move * e.speed, dt * 1.5)
 	e.x += e.vx * dt
-	if absf(px - e.x) < (e.w * 0.5 + 3.6): e.x = px - signf(dx) * (e.w * 0.5 + 3.6); e.vx = 0
+	var pgap = e.w * 0.5 + maxf(VEH_HALF, tank.length * 0.46)
+	if absf(px - e.x) < pgap: e.x = px - signf(dx) * pgap; e.vx = 0
 	for o in enemies:
 		if o == e or o.kind == "soldier" or o.kind == "heli" or o.falling or not is_instance_valid(o.m) or absf(o.m.position.z - e.z) > 2.6: continue
 		var gap = (o.w + e.w) * 0.5 + 0.8; var d = o.x - e.x
@@ -784,7 +785,7 @@ func _tank_contact() -> void:
 		if e.kind == "soldier" or e.kind == "heli" or e.falling or not is_instance_valid(e.m): continue
 		if absf(e.m.position.z) > 2.6: continue
 		if e.dead and not e.shove.is_empty() and e.shove.t > 0.45: continue
-		var gap = e.w * 0.5 + VEH_HALF; var d = e.x - px
+		var gap = e.w * 0.5 + maxf(VEH_HALF, tank.length * 0.46); var d = e.x - px
 		if absf(d) < gap:
 			px = e.x - signf(d if d != 0 else -facing) * gap
 			if signf(vx) == signf(d): vx *= 0.5 if e.dead else 0.0

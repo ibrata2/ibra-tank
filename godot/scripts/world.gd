@@ -54,7 +54,7 @@ func apply_quality(q: String) -> void:
 	env.ssil_enabled = hi
 	env.sdfgi_enabled = false
 	env.volumetric_fog_enabled = hi
-	env.volumetric_fog_density = 0.0035; env.volumetric_fog_length = 120.0; env.volumetric_fog_detail_spread = 2.0
+	env.volumetric_fog_density = 0.0016; env.volumetric_fog_length = 120.0; env.volumetric_fog_detail_spread = 2.0
 	env.volumetric_fog_anisotropy = 0.55
 	sun.shadow_enabled = q != "low"
 	sun.directional_shadow_max_distance = 160.0 if hi else 100.0
@@ -126,7 +126,7 @@ func _lighting() -> void:
 	env.ambient_light_sky_contribution = 0.85
 	var fogc: Color = T.fog.lerp(biome.fog, 0.08 if night else 0.35)
 	env.fog_light_color = fogc
-	env.fog_density = T.fog_d
+	env.fog_density = T.fog_d * 0.75
 	env.fog_aerial_perspective = 0.35
 	env.fog_height = -6.0; env.fog_height_density = 0.0
 	env.volumetric_fog_albedo = fogc

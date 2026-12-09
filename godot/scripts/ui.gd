@@ -36,7 +36,7 @@ func _ready() -> void:
 	font = load("res://fonts/Cairo.ttf")
 	bold = FontVariation.new(); bold.base_font = font; bold.variation_opentype = {"wght": 800}
 	root = Control.new(); root.set_anchors_preset(Control.PRESET_FULL_RECT); root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.theme = _theme(); root.layout_direction = Control.LAYOUT_DIRECTION_RTL
+	root.theme = _theme(); root.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	add_child(root)
 	_build_hud()
 	_build_menu(); _build_pause(); _build_complete(); _build_settings(); _build_help(); _build_about()
@@ -72,7 +72,7 @@ func _label(text: String, size := 22, col := Color(0.95, 0.94, 0.9), b := false)
 	return l
 
 func _button(text: String, cb: Callable, w := 380) -> Button:
-	var b = Button.new(); b.text = text; b.custom_minimum_size = Vector2(w, 58); b.pressed.connect(func(): Sfx.play("click"); cb.call())
+	var b = Button.new(); b.text = text; b.custom_minimum_size = Vector2(w, 54); b.pressed.connect(func(): Sfx.play("click"); cb.call())
 	b.focus_mode = Control.FOCUS_ALL
 	return b
 
@@ -101,13 +101,13 @@ func _build_menu() -> void:
 	var gt = GradientTexture2D.new(); var gr = Gradient.new(); gr.colors = PackedColorArray([Color(0, 0, 0, 0.82), Color(0, 0, 0, 0.0)]); gt.gradient = gr
 	gt.fill_from = Vector2(1, 0.5); gt.fill_to = Vector2(0.35, 0.5); grad.texture = gt; grad.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	holder.add_child(grad)
-	var v = VBoxContainer.new(); v.add_theme_constant_override("separation", 12)
-	v.anchor_left = 1; v.anchor_right = 1; v.anchor_top = 0.5; v.anchor_bottom = 0.5; v.offset_left = -560; v.offset_right = -90; v.offset_top = -330; v.offset_bottom = 330
+	var v = VBoxContainer.new(); v.add_theme_constant_override("separation", 9); v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.anchor_left = 1; v.anchor_right = 1; v.anchor_top = 0; v.anchor_bottom = 1; v.offset_left = -560; v.offset_right = -90; v.offset_top = 30; v.offset_bottom = -30
 	holder.add_child(v)
-	var title = _label("IBRA TANK", 92, GOLD, true); v.add_child(title)
+	var title = _label("IBRA TANK", 84, GOLD, true); v.add_child(title)
 	title.add_theme_constant_override("outline_size", 8); title.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
 	v.add_child(_label("دبابة الجيش العراقي — حرّر محافظات العراق", 24, Color(0.9, 0.9, 0.85)))
-	var flag = TextureRect.new(); flag.texture = Art.iraq_flag(); flag.custom_minimum_size = Vector2(150, 100); flag.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	var flag = TextureRect.new(); flag.texture = Art.iraq_flag(); flag.custom_minimum_size = Vector2(120, 80); flag.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	flag.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED; v.add_child(flag)
 	btn_play = _button("ابدأ اللعب", func(): _start(false), 470); v.add_child(btn_play)
 	v.add_child(_button("لعبة جديدة", func(): _start(true), 470))
@@ -152,7 +152,7 @@ func _build_hud() -> void:
 	lbl.lvl = _label("المرحلة 1", 26, GOLD, true); lbl.lvl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; row.add_child(lbl.lvl)
 	lbl.env = _label("", 19, Color(0.85, 0.85, 0.8)); lbl.env.size_flags_horizontal = Control.SIZE_EXPAND_FILL; lbl.env.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; row.add_child(lbl.env)
 	bars.hp = _bar(tv, Color("#d8473a"), Color("#7fdc6a")); lbl.hp = bars.hp.get_child(1)
-	bars.xp = _bar(tv, GOLD.darkened(0.1), GOLD); lbl.xp = bars.xp.get_child(1)
+	bars.xp = _bar(tv, GOLD.darkened(0.1), GOLD); lbl.xp = bars.xp.get_child(1); lbl.xp.text_direction = Control.TEXT_DIRECTION_RTL
 	var row2 = HBoxContainer.new(); tv.add_child(row2)
 	lbl.kills = _label("☠ 0", 20, Color(1, 0.8, 0.75)); row2.add_child(lbl.kills)
 	lbl.spd = _label("0 كم/س", 18, Color(0.85, 0.85, 0.8)); lbl.spd.size_flags_horizontal = Control.SIZE_EXPAND_FILL; row2.add_child(lbl.spd)
@@ -240,7 +240,7 @@ func _process(dt: float) -> void:
 	(pb.get_theme_stylebox("fill") as StyleBoxFlat).bg_color = Color("#d8473a").lerp(Color("#7fdc6a"), clampf(hpk * 1.4 - 0.2, 0, 1))
 	lbl.hp.text = "إصلاح…" if game.disabled > 0 else "%d / %d" % [ceili(game.hp), st.max_hp]
 	var xpb: ProgressBar = bars.xp.get_meta("pb"); xpb.value = float(S.xp) / Save.xp_need(S.plv)
-	lbl.xp.text = "مستوى الدبابة %d · %d/%d XP" % [S.plv, S.xp, Save.xp_need(S.plv)]
+	lbl.xp.text = "مستوى الدبابة %d  ·  الخبرة %d من %d" % [S.plv, int(S.xp), Save.xp_need(S.plv)]
 	lbl.kills.text = "☠ %d" % game.level_kills
 	lbl.spd.text = "%d كم/س" % roundi(absf(game.vx) * 3.6)
 	lbl.aim.text = "زاوية المدفع %d°" % roundi(rad_to_deg(game.aim))
@@ -260,7 +260,7 @@ func _process(dt: float) -> void:
 		var un: bool = S.unlocked[i]
 		(s.sb as StyleBoxFlat).border_color = GOLD if i == game.wi else Color(1, 1, 1, 0.12)
 		(s.sb as StyleBoxFlat).bg_color = Color(0.22, 0.19, 0.08, 0.85) if i == game.wi else BG
-		s.am.text = "" if not un else ("∞" if w.ammo < 0 else str(S.ammo[i]))
+		s.am.text = "" if not un else ("∞" if w.ammo < 0 else str(int(S.ammo[i])))
 		s.lock.visible = not un; s.v.visible = un
 		s.p.modulate.a = 1.0 if un else 0.55
 		var c: float = clampf(game.cd[i] / (w.reload * st.reload), 0, 1)

@@ -2,7 +2,7 @@
 # (نفس قيم نسخة الويب حتى اللعب يبقى بنفس الإحساس)
 extends Node
 
-const VERSION := "2.0.0-beta.1"
+const VERSION := "2.0.0-beta.2"
 const REPO := "ibrata2/ibra-tank"
 
 const WEAPONS := [

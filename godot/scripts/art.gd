@@ -1,25 +1,12 @@
 # رسومات مولّدة بالكود: علم العراق، النخلة، القصب، صور الدخان والنار والشرار
 extends Node
 
-var _flag: ViewportTexture
+var _flag: Texture2D
 var _cache := {}
 
 func _ready() -> void:
-	# علم العراق: نرسمه مرة وحدة بنافذة مخفية (حتى "الله أكبر" ينكتب بالخط العربي الصحيح)
-	var vp := SubViewport.new(); vp.size = Vector2i(768, 512); vp.transparent_bg = false
-	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
-	add_child(vp)
-	var cols := [Color("#ce1126"), Color.WHITE, Color.BLACK]
-	for i in 3:
-		var r := ColorRect.new(); r.color = cols[i]; r.position = Vector2(0, i * 512 / 3.0); r.size = Vector2(768, 512 / 3.0 + 1); vp.add_child(r)
-	var l := Label.new(); l.text = "الله أكبر"; l.add_theme_font_override("font", load("res://fonts/Cairo.ttf"))
-	l.add_theme_font_size_override("font_size", 118); l.add_theme_color_override("font_color", Color("#007a3d"))
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	l.position = Vector2(0, 512 / 3.0 - 14); l.size = Vector2(768, 512 / 3.0 + 10)
-	var fv := FontVariation.new(); fv.base_font = load("res://fonts/Cairo.ttf"); fv.variation_opentype = {"wght": 800}
-	l.add_theme_font_override("font", fv)
-	vp.add_child(l)
-	_flag = vp.get_texture()
+	# علم العراق مرسوم مسبقاً بخط عربي صحيح (tools/make_flag.py)
+	_flag = load("res://ui/iraq_flag.png")
 
 func iraq_flag() -> Texture2D: return _flag
 

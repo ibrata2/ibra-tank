@@ -42,9 +42,21 @@ func set_tier(n: int) -> void:
 	wheels.clear()
 	for w in model.get_node("Wheels").get_children(): wheels.append(w)
 	track = model.get_node_or_null("Track")
+	if track:
+		var src: BaseMaterial3D = track.mesh.surface_get_material(0)
+		var tm := ShaderMaterial.new(); tm.shader = load("res://shaders/track.gdshader")
+		tm.set_shader_parameter("albedo_tex", src.albedo_texture)
+		var T: Array = track.get_meta("trk")
+		tm.set_shader_parameter("trk", Vector4(T[0], T[1], T[2], T[3]))
+		tm.set_shader_parameter("pitch", track.get_meta("pitch"))
+		tm.set_shader_parameter("S", model.get_meta("scale", 8.0))
+		if not player: tm.set_shader_parameter("tint", Color.WHITE.lerp(tint, 0.65) * 1.15)
+		track.material_override = tm
+		track.extra_cull_margin = 2.0
 	if not player:
 		# دبابة العدو: نفس المجسم بلون العدو (مزج مع لون البيئة)
 		for mi in model.find_children("*", "MeshInstance3D", true, false):
+			if mi.name == "Track": continue
 			var m: BaseMaterial3D = (mi as MeshInstance3D).mesh.surface_get_material(0).duplicate()
 			m.albedo_color = Color.WHITE.lerp(tint, 0.65) * 1.15
 			(mi as MeshInstance3D).material_override = m
@@ -75,9 +87,13 @@ func set_aim(a: float) -> void:
 func recoil(k: float) -> void:
 	if gun: gun.position.x = gun_base_x - minf(k, 1.0) * 0.45
 
+var _trk_off := 0.0
 func spin_wheels(d: float) -> void:
 	for w in wheels:
 		w.rotation.z -= d / float(w.get_meta("r", 0.4))
+	if track and track.material_override is ShaderMaterial:
+		_trk_off += d / float(model.get_meta("scale", 8.0))
+		(track.material_override as ShaderMaterial).set_shader_parameter("off", _trk_off)
 
 func wind(speed: float) -> void:
 	if flag: (flag.material_override as ShaderMaterial).set_shader_parameter("wind", clampf(absf(speed) / 6.0, 0.2, 1.4))
