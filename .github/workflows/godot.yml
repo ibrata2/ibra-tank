@@ -33,13 +33,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: gd
-          key: godot-${{ env.GODOT }}-win-v2
+          key: godot-${{ env.GODOT }}-win-v3
       - name: Download Godot + Windows template
         if: env.EXISTS != '1' && steps.cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p gd && cd gd
           curl -fsSL --retry 3 -o g.zip "https://github.com/godotengine/godot/releases/download/${GODOT}-stable/Godot_v${GODOT}-stable_win64.exe.zip"
-          7z x -y g.zip > /dev/null && rm g.zip && mv Godot_v${GODOT}-stable_win64_console.exe godot.exe && rm -f Godot_v*.exe
+          7z x -y g.zip > /dev/null && rm g.zip
           curl -fsSL --retry 3 -o t.tpz "https://github.com/godotengine/godot/releases/download/${GODOT}-stable/Godot_v${GODOT}-stable_export_templates.tpz"
           7z e -y t.tpz templates/windows_release_x86_64.exe templates/version.txt -otpl > /dev/null && rm t.tpz
           curl -fsSL --retry 3 -o rcedit.exe "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe"
@@ -56,18 +56,18 @@ jobs:
         run: |
           set -o pipefail
           cd godot && bash tools/sync_assets.sh
-          G=../gd/godot.exe
-          $G --headless --path . --script res://tools/prepare_assets.gd -- --tex 2>&1 | tail -n 3
-          $G --headless --path . --import 2>&1 | grep -E "ERROR|SCRIPT" | grep -v main.tscn | head -n 20 || true
-          $G --headless --path . --script res://tools/prepare_assets.gd 2>&1 | tail -n 3
-          $G --headless --path . --import 2>&1 | grep -E "SCRIPT ERROR|Parse Error" | head -n 20 || true
+          G="../gd/Godot_v${GODOT}-stable_win64_console.exe"
+          "$G" --headless --path . --script res://tools/prepare_assets.gd -- --tex 2>&1 | tail -n 3
+          "$G" --headless --path . --import 2>&1 | grep -E "ERROR|SCRIPT" | grep -v main.tscn | head -n 20 || true
+          "$G" --headless --path . --script res://tools/prepare_assets.gd 2>&1 | tail -n 3
+          "$G" --headless --path . --import 2>&1 | grep -E "SCRIPT ERROR|Parse Error" | head -n 20 || true
           ls gen | wc -l
       - name: Export Windows
         if: env.EXISTS != '1'
         run: |
           set -o pipefail
           mkdir -p dist-godot/win
-          cd godot && ../gd/godot.exe --headless --path . --export-release "Windows Desktop" "../dist-godot/win/IBRA TANK Godot.exe" 2>&1 | tail -n 30
+          cd godot && "../gd/Godot_v${GODOT}-stable_win64_console.exe" --headless --path . --export-release "Windows Desktop" "../dist-godot/win/IBRA TANK Godot.exe" 2>&1 | tail -n 30
           ls -la ../dist-godot/win
           test -s "../dist-godot/win/IBRA TANK Godot.exe"
       - name: Installer (NSIS)
