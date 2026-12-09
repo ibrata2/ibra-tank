@@ -1,0 +1,108 @@
+name: Godot Build (Windows · تجريبي)
+
+# نسخة Godot: تنبني من مجلد godot/ وتنزل كإصدار تجريبي (pre-release) — النسخة الرسمية تبقى نسخة الويب لحد ما Godot يلحكها
+on:
+  push:
+    branches: [main]
+    paths: ['godot/**', '.github/workflows/godot.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GODOT: '4.4.1'
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        run: |
+          V=$(grep -oP 'config/version="\K[^"]+' godot/project.godot)
+          echo "V=$V" >> $GITHUB_ENV; echo "TAG=godot-v$V" >> $GITHUB_ENV
+          if gh release view "godot-v$V" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "EXISTS=1" >> $GITHUB_ENV; fi
+        env: { GH_TOKEN: '${{ github.token }}' }
+      - name: Cache Godot
+        if: env.EXISTS != '1'
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: gd
+          key: godot-${{ env.GODOT }}-win-v2
+      - name: Download Godot + Windows template
+        if: env.EXISTS != '1' && steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p gd && cd gd
+          curl -fsSL --retry 3 -o g.zip "https://github.com/godotengine/godot/releases/download/${GODOT}-stable/Godot_v${GODOT}-stable_win64.exe.zip"
+          7z x -y g.zip > /dev/null && rm g.zip && mv Godot_v${GODOT}-stable_win64_console.exe godot.exe && rm -f Godot_v*.exe
+          curl -fsSL --retry 3 -o t.tpz "https://github.com/godotengine/godot/releases/download/${GODOT}-stable/Godot_v${GODOT}-stable_export_templates.tpz"
+          7z e -y t.tpz templates/windows_release_x86_64.exe templates/version.txt -otpl > /dev/null && rm t.tpz
+          curl -fsSL --retry 3 -o rcedit.exe "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe"
+          ls -la . tpl
+      - name: Install template + rcedit setting
+        if: env.EXISTS != '1'
+        run: |
+          D="$APPDATA/Godot/export_templates/${GODOT}.stable"; mkdir -p "$D"; cp gd/tpl/* "$D/"
+          R=$(cygpath -m "$PWD/gd/rcedit.exe")
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/windows/rcedit = "%s"\n' "$R" > "$APPDATA/Godot/editor_settings-4.4.tres"
+          cat "$APPDATA/Godot/editor_settings-4.4.tres"
+      - name: Prepare assets (models, textures)
+        if: env.EXISTS != '1'
+        run: |
+          set -o pipefail
+          cd godot && bash tools/sync_assets.sh
+          G=../gd/godot.exe
+          $G --headless --path . --script res://tools/prepare_assets.gd -- --tex 2>&1 | tail -n 3
+          $G --headless --path . --import 2>&1 | grep -E "ERROR|SCRIPT" | grep -v main.tscn | head -n 20 || true
+          $G --headless --path . --script res://tools/prepare_assets.gd 2>&1 | tail -n 3
+          $G --headless --path . --import 2>&1 | grep -E "SCRIPT ERROR|Parse Error" | head -n 20 || true
+          ls gen | wc -l
+      - name: Export Windows
+        if: env.EXISTS != '1'
+        run: |
+          set -o pipefail
+          mkdir -p dist-godot/win
+          cd godot && ../gd/godot.exe --headless --path . --export-release "Windows Desktop" "../dist-godot/win/IBRA TANK Godot.exe" 2>&1 | tail -n 30
+          ls -la ../dist-godot/win
+          test -s "../dist-godot/win/IBRA TANK Godot.exe"
+      - name: Installer (NSIS)
+        if: env.EXISTS != '1'
+        run: |
+          M=""
+          for p in "$(command -v makensis 2>/dev/null)" "/c/Program Files (x86)/NSIS/makensis.exe" "/c/Program Files/NSIS/makensis.exe"; do [ -n "$p" ] && [ -f "$p" ] && M="$p" && break; done
+          if [ -z "$M" ]; then choco install nsis -y --no-progress; M="/c/Program Files (x86)/NSIS/makensis.exe"; fi
+          NV=$(echo "$V" | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+')
+          cd godot/installer
+          "$M" -V2 -DVERSION=$NV -DSRCDIR="..\..\dist-godot\win" -DOUTFILE="..\..\dist-godot\IBRA-TANK-Godot-Setup-$V.exe" installer.nsi
+      - name: Zip
+        if: env.EXISTS != '1'
+        run: |
+          cd dist-godot
+          cat > "اقرأني - طريقة التنصيب.txt" <<EOF
+          IBRA TANK — نسخة Godot التجريبية $V
+          برمجة وتطوير ابراهيم الخزرجي
+          موقع تطبيقاتي: https://ibraprogram.netlify.app/
+          تيليكرام: https://t.me/ibraprogram   ·   تيك توك: ibraprogram
+
+          طريقة التنصيب:
+          1) شغّل الملف IBRA-TANK-Godot-Setup-$V.exe
+          2) إذا طلع تحذير ويندوز اضغط "معلومات إضافية" ثم "تشغيل على أي حال"
+          3) اضغط التالي لحد ما يخلص، وتلكى اختصار "IBRA TANK Godot" على سطح المكتب
+
+          هذي نسخة تنصب بجانب نسخة IBRA TANK الأصلية وما تمسحها.
+          EOF
+          7z a -tzip "IBRA-TANK-Godot-$V.zip" "IBRA-TANK-Godot-Setup-$V.exe" "اقرأني - طريقة التنصيب.txt" > /dev/null
+          ls -la
+      - name: Publish pre-release
+        if: env.EXISTS != '1'
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          cd dist-godot
+          NOTES=$(git log -1 --format=%B)
+          gh release create "$TAG" "IBRA-TANK-Godot-$V.zip" "IBRA-TANK-Godot-Setup-$V.exe" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "IBRA TANK $V — نسخة Godot (تجريبية)" --notes "$NOTES"

@@ -1,0 +1,9 @@
+.godot/
+assets/
+gen/
+icon.png
+icon.png.import
+export/
+*.translation
+textures/
+icon.ico
