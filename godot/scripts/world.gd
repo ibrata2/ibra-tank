@@ -22,6 +22,10 @@ var flags: Array = []
 var content: Node3D
 var _scene_cache := {}
 var quality := "high"
+# ضوضاء إجرائية للأرض البعيدة (كثبان، تلال، صخور) — من نفس seed المرحلة فتبقى ثابتة
+var terrain_mat: ShaderMaterial
+var dune_noise := FastNoiseLite.new()
+var hill_noise := FastNoiseLite.new()
 
 static var flag_tex: Texture2D
 
@@ -49,6 +53,7 @@ func _ready() -> void:
 
 func apply_quality(q: String) -> void:
 	quality = q
+	if terrain_mat: terrain_mat.set_shader_parameter("noise_q", 0.0 if q == "low" else 1.0)
 	var hi := q == "high"
 	env.ssao_enabled = q != "low"; env.ssao_radius = 1.6; env.ssao_intensity = 2.2; env.ssao_power = 1.6
 	env.ssil_enabled = hi
@@ -73,7 +78,17 @@ func far_height(x: float, z: float) -> float:
 	var az := absf(z)
 	var k := smoothstep(5.0, 40.0, az)
 	var b := 0.4 if biome_id == "city" else (1.8 if biome_id == "mountains" else 1.0)
-	var y := k * b * (3.5 * sin(x * 0.05 + z * 0.08 + seeds[3]) + 2.2 * sin(x * 0.013 - z * 0.05) + 1.5 * sin(z * 0.2 + x * 0.11)) * (1.4 if z < 0 else 0.35)
+	# تلال كبيرة (FBM) + كثبان حادة القمة (Ridged) بالصحرا، أو صخور متكسرة بالجبال — بدل موجات sin المتكررة
+	var big := hill_noise.get_noise_2d(x, z)
+	var fine := dune_noise.get_noise_2d(x, z)
+	var shape := 0.0
+	if biome_id == "desert" or biome_id == "ice":
+		var r := 1.0 - absf(fine); shape = (r * r) * 2.6 - 0.9  # قمم كثبان حادة وبطون ناعمة
+	elif biome_id == "mountains":
+		shape = absf(fine) * 3.2
+	else:
+		shape = fine * 1.2
+	var y := k * b * (big * 5.2 + shape + 1.2 * sin(x * 0.013 - z * 0.05)) * (1.4 if z < 0 else 0.35)
 	if water == "river":
 		var w := smoothstep(11.0, 15.0, -z) * (1.0 - smoothstep(30.0, 35.0, -z))
 		y = y * (1.0 - w) - 3.2 * w - height_at(x) * w
@@ -82,6 +97,15 @@ func far_height(x: float, z: float) -> float:
 		var island := maxf(0.0, sin(x * 0.045 + z * 0.11 + seeds[2]) * sin(z * 0.07 - x * 0.02)) * 3.2
 		y = y * (1.0 - w2) * 0.3 + w2 * (-2.2 + island) - height_at(x) * w2
 	return y
+
+func _setup_noise(seed_: int) -> void:
+	hill_noise.seed = seed_; hill_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	hill_noise.frequency = 0.012; hill_noise.fractal_type = FastNoiseLite.FRACTAL_FBM; hill_noise.fractal_octaves = 4
+	hill_noise.fractal_lacunarity = 2.1; hill_noise.fractal_gain = 0.48
+	dune_noise.seed = seed_ + 77; dune_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	dune_noise.frequency = 0.035; dune_noise.fractal_type = FastNoiseLite.FRACTAL_FBM; dune_noise.fractal_octaves = 3
+	# الكثبان أطول بعكس الريح: نمطّ الإحداثيات بالـ domain warp الداخلي
+	dune_noise.domain_warp_enabled = true; dune_noise.domain_warp_amplitude = 18.0; dune_noise.domain_warp_frequency = 0.01
 
 func ground_y(x: float, z: float) -> float: return height_at(x) + far_height(x, z)
 func slope_at(x: float, d := 2.8) -> float: return atan2(height_at(x + d) - height_at(x - d), d * 2.0)
@@ -96,6 +120,7 @@ func build(L: int, len_: float, seed_: int) -> void:
 	length = len_
 	var R := Data.rng(seed_)
 	seeds = [R.f() * 6, R.f() * 6, R.f() * 6, R.f() * 6]
+	_setup_noise(seed_)
 	hills = biome.hills
 	var F: Array = region.get("features", [])
 	street = "street" in F
@@ -170,6 +195,12 @@ func _terrain() -> void:
 	mat.set_shader_parameter("snow", 1.0 if biome_id == "ice" else 0.0)
 	mat.set_shader_parameter("wet_y", water_y if water != "" else -100.0)
 	mat.set_shader_parameter("uv_scale", 0.085 if biome_id == "city" else 0.11)
+	# ضوضاء الأرض حسب البيئة
+	mat.set_shader_parameter("ripple", {"desert": 1.0, "ice": 0.35, "marsh": 0.0}.get(biome_id, 0.0))
+	mat.set_shader_parameter("pebbles", {"desert": 0.5, "countryside": 0.6, "palms": 0.5, "mountains": 1.0, "ruins": 0.8, "marsh": 0.3}.get(biome_id, 0.0))
+	mat.set_shader_parameter("patch_col", {"desert": Color(0.86, 0.58, 0.38), "countryside": Color(0.62, 0.6, 0.38), "palms": Color(0.6, 0.62, 0.4), "mountains": Color(0.62, 0.6, 0.58), "ice": Color(0.85, 0.88, 0.95)}.get(biome_id, Color(0.75, 0.7, 0.62)))
+	mat.set_shader_parameter("noise_q", 0.0 if quality == "low" else 1.0)
+	terrain_mat = mat
 	m.surface_set_material(0, mat)
 	var mi := MeshInstance3D.new(); mi.mesh = m; mi.name = "Terrain"
 	content.add_child(mi)
